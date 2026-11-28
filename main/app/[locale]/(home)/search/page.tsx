@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   useEntryPrimarySearchQuery,
   useEntrySemanticSearchQuery,
+  useSearchSuggestionsQuery,
   useSearchQuery,
   useSearch,
   type EntrySearchResponse,
@@ -70,6 +71,7 @@ export default function SearchPage() {
   const urlKeyword = searchParams.get("q") || "";
   const urlDataset = searchParams.get("dataset") || "";
   const useEntryMode = searchParams.get("mode") === "entry";
+  const selectedPrimaryTerm = useEntryMode ? searchParams.get("primary") || "" : "";
   const mediaTypeParam = searchParams.get("mediaType");
   const urlMediaType = SEARCH_MEDIA_FILTERS.has(
     mediaTypeParam as SearchMediaFilter,
@@ -86,6 +88,17 @@ export default function SearchPage() {
     useState<EntrySearchResponse | undefined>(undefined);
   const [displayRecommendedResult, setDisplayRecommendedResult] =
     useState<EntrySearchResponse | undefined>(undefined);
+  // Reset both semantic sections during render when mediaType changes, so no
+  // request goes out with the new mediaType and the previous filter's cursors.
+  const [cursorMediaType, setCursorMediaType] = useState(urlMediaType);
+  if (cursorMediaType !== urlMediaType) {
+    setCursorMediaType(urlMediaType);
+    setSimilarCursor(null);
+    setRecommendedCursor(null);
+    setRecommendedBaseSimilarCursor(null);
+    setDisplaySimilarResult(undefined);
+    setDisplayRecommendedResult(undefined);
+  }
 
   // 用 useQuery 替代 useMutation，同样关键词命中缓存直接返回，无需重新请求
   const { data: results, isPending, error: searchError } = useSearchQuery(
@@ -103,6 +116,36 @@ export default function SearchPage() {
     datasetName.length ? datasetName : ["all"],
     !!urlKeyword && useEntryMode,
   );
+  const { data: suggestions } = useSearchSuggestionsQuery(urlKeyword, urlDataset, useEntryMode);
+  const defaultPrimary = entryPrimaryResult?.primary;
+  // Suggestions use raw corpus text; entryName may be a cleaned display title.
+  const defaultPrimaryTerm =
+    suggestions?.find((item) => item.id === String(defaultPrimary?.corpusId))?.data ??
+    defaultPrimary?.entryName ??
+    urlKeyword;
+  const primaryTerms = useMemo(
+    () => Array.from(new Set([
+      ...(defaultPrimary ? [defaultPrimaryTerm] : []),
+      ...(selectedPrimaryTerm ? [selectedPrimaryTerm] : []),
+      ...(suggestions ?? []).map((item) => item.data),
+    ])).slice(0, 6),
+    [defaultPrimary, defaultPrimaryTerm, selectedPrimaryTerm, suggestions],
+  );
+  const activePrimaryTerm = selectedPrimaryTerm || defaultPrimaryTerm;
+  const switchingPrimary = !!selectedPrimaryTerm && selectedPrimaryTerm !== defaultPrimaryTerm;
+  const {
+    data: selectedPrimaryResult,
+    isPending: selectedPrimaryPending,
+    isFetching: selectedPrimaryFetching,
+    error: selectedPrimaryError,
+  } = useEntryPrimarySearchQuery(
+    selectedPrimaryTerm,
+    datasetName.length ? datasetName : ["all"],
+    useEntryMode && switchingPrimary,
+  );
+  const visiblePrimaryResult = switchingPrimary ? selectedPrimaryResult : entryPrimaryResult;
+  const visiblePrimaryPending = switchingPrimary ? selectedPrimaryPending : entryPrimaryPending;
+  const visiblePrimaryFetching = switchingPrimary ? selectedPrimaryFetching : entryPrimaryFetching;
   const semanticRequestEnabled =
     !!urlKeyword &&
     useEntryMode &&
@@ -120,12 +163,14 @@ export default function SearchPage() {
   } = useEntrySemanticSearchQuery(urlKeyword, {
     primaryCorpusId,
     similarCursor,
-    semanticPart: similarCursor ? "similar" : undefined,
+    semanticPart: "similar",
     mediaType: urlMediaType,
     enabled: semanticRequestEnabled,
   });
-  const recommendedRequestEnabled =
-    !!urlKeyword && useEntryMode && Boolean(recommendedCursor);
+  // Recommended runs in parallel with similar. The server excludes the
+  // media-filtered similar page at similarCursor, so recommended carries the
+  // same mediaType and the similar page that was shown when it was requested.
+  const recommendedRequestEnabled = semanticRequestEnabled;
   const {
     data: entryRecommendedResult,
     isPending: entryRecommendedPending,
@@ -136,6 +181,7 @@ export default function SearchPage() {
     similarCursor: recommendedBaseSimilarCursor,
     recommendedCursor,
     semanticPart: "recommended",
+    mediaType: urlMediaType,
     enabled: recommendedRequestEnabled,
   });
   const isInitialSimilarLoading =
@@ -143,27 +189,23 @@ export default function SearchPage() {
     !displaySimilarResult &&
     (entrySimilarPending || entrySimilarFetching);
   const isInitialRecommendedLoading =
+    recommendedRequestEnabled &&
     !displayRecommendedResult &&
     !entryRecommendedSearchError &&
-    (
-      (recommendedRequestEnabled &&
-        (entryRecommendedPending || entryRecommendedFetching)) ||
-      entrySimilarPending ||
-      entrySimilarFetching
-    );
+    (entryRecommendedPending || entryRecommendedFetching);
   const entryResult = useMemo(() => {
     if (!useEntryMode) return null;
-    if (!entryPrimaryResult && !displaySimilarResult && !displayRecommendedResult) {
+    if (!entryPrimaryResult && !visiblePrimaryResult && !displaySimilarResult && !displayRecommendedResult) {
       return null;
     }
 
     return {
       query: urlKeyword,
-      primary: entryPrimaryResult?.primary ?? null,
+      primary: visiblePrimaryResult?.primary ?? null,
       similar: displaySimilarResult?.similar ?? [],
       recommended: displayRecommendedResult?.recommended ?? [],
       loadingSections: {
-        primary: entryPrimaryPending || entryPrimaryFetching,
+        primary: visiblePrimaryPending || visiblePrimaryFetching,
         semantic:
           entrySimilarPending ||
           entrySimilarFetching ||
@@ -171,7 +213,7 @@ export default function SearchPage() {
             (entryRecommendedPending || entryRecommendedFetching)),
       },
       sectionStatus: {
-        primary: entryPrimaryResult?.sectionStatus?.primary ?? "idle",
+        primary: visiblePrimaryResult?.sectionStatus?.primary ?? "idle",
         semantic:
           displaySimilarResult?.sectionStatus?.semantic ??
           displayRecommendedResult?.sectionStatus?.semantic ??
@@ -188,6 +230,9 @@ export default function SearchPage() {
     entryPrimaryFetching,
     entryPrimaryPending,
     entryPrimaryResult,
+    visiblePrimaryResult,
+    visiblePrimaryPending,
+    visiblePrimaryFetching,
     entryRecommendedFetching,
     entryRecommendedPending,
     entrySimilarFetching,
@@ -225,16 +270,16 @@ export default function SearchPage() {
   }, [urlKeyword, urlDataset, useEntryMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!useEntryMode || !entryPrimaryResult || entryPrimaryFetching) return;
-    trackOnce(`primary|${urlKeyword}|${urlDataset}`, () =>
+    if (!useEntryMode || !visiblePrimaryResult || visiblePrimaryFetching) return;
+    trackOnce(`primary|${urlKeyword}|${urlDataset}|${activePrimaryTerm}`, () =>
       track("search_section_impression", {
         query: urlKeyword,
         section: "primary",
-        resultCount: entryPrimaryResult.primary ? 1 : 0,
-        status: sectionStatus(entryPrimaryResult.sectionStatus?.primary),
+        resultCount: visiblePrimaryResult.primary ? 1 : 0,
+        status: sectionStatus(visiblePrimaryResult.sectionStatus?.primary),
       }),
     );
-  }, [entryPrimaryResult, entryPrimaryFetching]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visiblePrimaryResult, visiblePrimaryFetching, activePrimaryTerm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!useEntryMode || !entrySimilarResult || entrySimilarFetching) return;
@@ -249,29 +294,19 @@ export default function SearchPage() {
         mediaType: urlMediaType,
       }),
     );
-    // The first semantic response also carries the first recommended batch.
-    if (similarCursor === null)
-      trackOnce(`recommended|${urlKeyword}|0`, () =>
-        track("search_section_impression", {
-          query: urlKeyword,
-          section: "recommended",
-          resultCount: entrySimilarResult.recommended.length,
-          page: 0,
-          status: sectionStatus(entrySimilarResult.sectionStatus?.semantic),
-        }),
-      );
   }, [entrySimilarResult, entrySimilarFetching]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!useEntryMode || !entryRecommendedResult || entryRecommendedFetching) return;
     const page = Number(recommendedCursor ?? 0) || 0;
-    trackOnce(`recommended|${urlKeyword}|${page}`, () =>
+    trackOnce(`recommended|${urlKeyword}|${urlMediaType ?? ""}|${page}`, () =>
       track("search_section_impression", {
         query: urlKeyword,
         section: "recommended",
         resultCount: entryRecommendedResult.recommended.length,
         page,
         status: sectionStatus(entryRecommendedResult.sectionStatus?.semantic),
+        mediaType: urlMediaType,
       }),
     );
   }, [entryRecommendedResult, entryRecommendedFetching]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -297,23 +332,9 @@ export default function SearchPage() {
   }, [urlKeyword, urlDataset, useEntryMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!useEntryMode) return;
-    setSimilarCursor(null);
-    setDisplaySimilarResult(undefined);
-  }, [urlMediaType, useEntryMode]);
-
-  useEffect(() => {
     if (!useEntryMode || !entrySimilarResult) return;
     setDisplaySimilarResult(entrySimilarResult);
-    if (similarCursor === null && !displayRecommendedResult) {
-      setDisplayRecommendedResult(entrySimilarResult);
-    }
-  }, [
-    displayRecommendedResult,
-    entrySimilarResult,
-    similarCursor,
-    useEntryMode,
-  ]);
+  }, [entrySimilarResult, useEntryMode]);
 
   useEffect(() => {
     if (!useEntryMode || !entryRecommendedResult) return;
@@ -327,6 +348,10 @@ export default function SearchPage() {
   useEffect(() => {
     if (entryPrimarySearchError) toast.error(t("searchFailed"), { description: (entryPrimarySearchError as Error).message });
   }, [entryPrimarySearchError]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (selectedPrimaryError) toast.error(t("searchFailed"), { description: selectedPrimaryError.message });
+  }, [selectedPrimaryError]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (entrySimilarSearchError) toast.error(t("searchFailed"), { description: (entrySimilarSearchError as Error).message });
@@ -436,6 +461,13 @@ export default function SearchPage() {
     router.replace(`/search?${params.toString()}`, { scroll: false });
   };
 
+  const handlePrimaryTermChange = (term: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (term === defaultPrimaryTerm) params.delete("primary");
+    else params.set("primary", term);
+    router.push(`/search?${params.toString()}`, { scroll: false });
+  };
+
   // 在渲染层把原始 category name 映射为 nickname，不在 mutation 里 await
   const enrichedResults = useMemo(() => {
     if (!results || !categories) return results;
@@ -526,6 +558,33 @@ export default function SearchPage() {
 
       {/* ── Main content ─────────────────────────────────────────────── */}
       <div className="flex-1 flex flex-col">
+        {useEntryMode && primaryTerms.length > 0 && (
+          <div className="px-4 pt-2 pb-1 sm:pl-[188px]">
+            <div role="group" aria-label={t("primarySuggestions")} className="flex max-w-5xl flex-wrap gap-2">
+              {primaryTerms.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  aria-pressed={activePrimaryTerm === term}
+                  onClick={() => handlePrimaryTermChange(term)}
+                  className={cn(
+                    "rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    activePrimaryTerm === term
+                      ? "border-primary bg-primary/10 text-primary font-medium"
+                      : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  {term}
+                </button>
+              ))}
+              {switchingPrimary && !primaryTerms.includes(defaultPrimaryTerm) && (
+                <button type="button" onClick={() => handlePrimaryTermChange(defaultPrimaryTerm)} className="px-2 text-sm text-muted-foreground hover:text-foreground">
+                  {t("resetPrimarySuggestion")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {/* ── Category tabs ────────────────────────────────────────────── */}
         {enrichedResults && enrichedResults.length > 0 && !useEntryMode && (
           <div ref={tabsRef}>
@@ -592,7 +651,7 @@ export default function SearchPage() {
                 <EntrySearchSections
                   result={entryResult}
                   primaryDatasetLabel={primaryDatasetLabel}
-                  isLoadingPrimary={entryPrimaryPending && !entryPrimaryResult}
+                  isLoadingPrimary={visiblePrimaryPending && !visiblePrimaryResult}
                   isLoadingSimilar={isInitialSimilarLoading}
                   isLoadingRecommended={isInitialRecommendedLoading}
                   isRefreshingSimilar={entrySimilarFetching}
@@ -615,7 +674,7 @@ export default function SearchPage() {
               <EntrySearchSections
                 result={entryResult}
                 primaryDatasetLabel={primaryDatasetLabel}
-                isLoadingPrimary={entryPrimaryPending && !entryPrimaryResult}
+                isLoadingPrimary={visiblePrimaryPending && !visiblePrimaryResult}
                 isLoadingSimilar={isInitialSimilarLoading}
                 isLoadingRecommended={isInitialRecommendedLoading}
                 isRefreshingSimilar={entrySimilarFetching}
