@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { getPrimarySearchTerms } from "@/lib/search/search-terms";
 import { prisma } from "@/lib/prisma";
+import { buildSuggestionsSql, suggestionOrder } from "./suggestions";
 import {
   buildEntryIdentity,
   type CorpusSearchRow,
@@ -218,6 +219,7 @@ function buildResponse(params: {
   similarOffset: number;
   recommendedOffset: number;
   semanticStatus?: EntrySearchResponse["sectionStatus"]["semantic"];
+  similarLimit?: number;
 }): EntrySearchResponse {
   const primaryRow = params.primaryRows?.find((row) => row.section === "primary");
   const similarRows =
@@ -247,8 +249,8 @@ function buildResponse(params: {
     },
     cursors: {
       similarNext:
-        similarRows.length === SIMILAR_LIMIT
-          ? String(params.similarOffset + SIMILAR_LIMIT)
+        similarRows.length === (params.similarLimit ?? SIMILAR_LIMIT)
+          ? String(params.similarOffset + (params.similarLimit ?? SIMILAR_LIMIT))
           : null,
       recommendedNext:
         recommendedRows.length === RECOMMENDED_LIMIT
@@ -333,6 +335,49 @@ async function fetchPrimarySearchRows(
   );
 }
 
+// Opt in from the web results page; existing API consumers retain three results.
+type SuggestionMix = { datasets: string[] | null };
+const MIXED_SIMILAR_LIMIT = 6;
+
+function suggestionMixCtes(query: string, mix: SuggestionMix | undefined, seed: Prisma.Sql) {
+  if (!mix) return Prisma.empty;
+  return Prisma.sql`
+    suggested_entries as (${buildSuggestionsSql(query, mix.datasets)}),
+    suggestion_terms as (
+      select s.id::bigint as id,
+        row_number() over (order by ${suggestionOrder(query)}) as tag_rank
+      from suggested_entries s
+      join public_corpus c on c.id = s.id::bigint
+      where s.id::bigint <> coalesce((select id from ${seed}), -1)
+        and s.data is distinct from (select data from ${seed})
+    ),
+  `;
+}
+
+function mixedSimilarCandidates(mix: SuggestionMix | undefined) {
+  return mix ? Prisma.sql`
+    mixed_similar_candidates as (
+      select id, score from similar_candidates
+      union all
+      select id, 0::float8 as score from suggestion_terms
+    ),
+  ` : Prisma.empty;
+}
+
+// A resolved primary occupies one of the six top tags. Reserve the remaining
+// tag matches first, then semantic matches, then unused suggestions. Filtering
+// and pagination happen after this shared ranking on both search paths.
+function mixedSimilarOrder(mix: SuggestionMix | undefined, seed: Prisma.Sql) {
+  return mix ? Prisma.sql`
+    case
+      when s.id in (select id from suggestion_terms where tag_rank <=
+        case when exists (select 1 from ${seed}) then 5 else 6 end) then 0
+      when exists (select 1 from similar_candidates sc where sc.id = s.id) then 1
+      else 2
+    end,
+  ` : Prisma.empty;
+}
+
 async function fetchAggregatedSearchRows(params: {
   query: string;
   primaryCorpusId?: bigint | null;
@@ -340,6 +385,7 @@ async function fetchAggregatedSearchRows(params: {
   recommendedOffset: number;
   contentAttribute: ContentAttributeFilter | null;
   mediaType: MediaTypeFilter | null;
+  suggestionMix?: SuggestionMix;
 }): Promise<AggregatedSearchRow[]> {
   return prisma.$transaction(
     async (tx) => {
@@ -396,6 +442,7 @@ async function fetchAggregatedSearchRows(params: {
         from corpus_tags ct
         join primary_row p on p.id = ct.corpus_id
       ),
+      ${suggestionMixCtes(params.query, params.suggestionMix, Prisma.sql`primary_row`)}
       similar_candidates as (
         select id, score
         from (
@@ -452,6 +499,7 @@ async function fetchAggregatedSearchRows(params: {
         where cg.category_id = (select secondary_category_id from primary_row)
           and cg.corpus_id <> (select id from primary_row)
       ),
+      ${mixedSimilarCandidates(params.suggestionMix)}
       similar_scored as (
         select
           c.id,
@@ -459,7 +507,7 @@ async function fetchAggregatedSearchRows(params: {
           c.bookmark_num,
           c.liked_num,
           c.media_types
-        from similar_candidates sc
+        from ${params.suggestionMix ? Prisma.sql`mixed_similar_candidates` : Prisma.sql`similar_candidates`} sc
         join public_corpus c on c.id = sc.id
         where true
           ${buildContentAttributeFilter(
@@ -472,7 +520,7 @@ async function fetchAggregatedSearchRows(params: {
         select
           s.id,
           row_number() over (
-            order by s.score desc, s.bookmark_num desc, s.liked_num desc, s.id
+            order by ${mixedSimilarOrder(params.suggestionMix, Prisma.sql`primary_row`)} s.score desc, s.bookmark_num desc, s.liked_num desc, s.id
           ) as item_order
         from similar_scored s
         where true
@@ -485,7 +533,7 @@ async function fetchAggregatedSearchRows(params: {
         select id, item_order
         from similar_ranked
         order by item_order
-        limit ${SIMILAR_LIMIT}
+        limit ${params.suggestionMix ? MIXED_SIMILAR_LIMIT : SIMILAR_LIMIT}
         offset ${params.similarOffset}
       ),
       recommended_candidates as (
@@ -710,6 +758,7 @@ async function fetchSemanticSearchRows(params: {
   semanticPart: SemanticPart;
   contentAttribute: ContentAttributeFilter | null;
   mediaType: MediaTypeFilter | null;
+  suggestionMix?: SuggestionMix;
 }): Promise<AggregatedSearchRow[]> {
   const primarySeedCondition =
     params.primaryCorpusId === null
@@ -805,6 +854,7 @@ async function fetchSemanticSearchRows(params: {
       with ${publicCorpusCte}, primary_seed as (
         select
           c.id,
+          c.data,
           child.id as secondary_category_id,
           parent.id as primary_category_id
         from public_corpus c
@@ -833,6 +883,7 @@ async function fetchSemanticSearchRows(params: {
         ${buildSemanticVectorCandidates(Prisma.empty)}
       ),
       ${similarVectorCte}
+      ${suggestionMixCtes(params.query, params.suggestionMix, Prisma.sql`primary_seed`)}
       similar_candidates as (
         select id, score
         from ${similarVectorSource}
@@ -851,6 +902,7 @@ async function fetchSemanticSearchRows(params: {
         where cg.category_id = (select secondary_category_id from primary_seed)
           and cg.corpus_id <> coalesce((select id from primary_seed), -1)
       ),
+      ${mixedSimilarCandidates(params.suggestionMix)}
       similar_scored as (
         select
           c.id,
@@ -858,7 +910,7 @@ async function fetchSemanticSearchRows(params: {
           c.bookmark_num,
           c.liked_num,
           c.media_types
-        from similar_candidates sc
+        from ${params.suggestionMix ? Prisma.sql`mixed_similar_candidates` : Prisma.sql`similar_candidates`} sc
         join public_corpus c on c.id = sc.id
         where true
           ${buildContentAttributeFilter(
@@ -871,7 +923,7 @@ async function fetchSemanticSearchRows(params: {
         select
           s.id,
           row_number() over (
-            order by s.score desc, s.bookmark_num desc, s.liked_num desc, s.id
+            order by ${mixedSimilarOrder(params.suggestionMix, Prisma.sql`primary_seed`)} s.score desc, s.bookmark_num desc, s.liked_num desc, s.id
           ) as item_order
         from similar_scored s
         where true
@@ -884,7 +936,7 @@ async function fetchSemanticSearchRows(params: {
         select id, item_order
         from similar_ranked
         order by item_order
-        limit ${SIMILAR_LIMIT}
+        limit ${params.suggestionMix ? MIXED_SIMILAR_LIMIT : SIMILAR_LIMIT}
         offset ${params.similarOffset}
       ),
       recommended_candidates as (

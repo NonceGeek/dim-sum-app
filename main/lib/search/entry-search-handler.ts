@@ -24,6 +24,8 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
     const { searchParams } = new URL(req.url);
     const query = (searchParams.get("q") ?? "").trim();
     const datasets = parseDatasets(searchParams.get("dataset"));
+    const suggestionMix = searchParams.get("mixSuggestions") === "true" ? { datasets } : undefined;
+    const similarLimit = suggestionMix ? 6 : 3;
     const contentAttribute = parseContentAttribute(
       searchParams.get("contentAttribute"),
     );
@@ -145,6 +147,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
           recommendedOffset,
           contentAttribute,
           mediaType,
+          suggestionMix,
         });
         return {
           rows: filterRows(
@@ -168,6 +171,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
             semanticPart,
             contentAttribute,
             mediaType,
+            suggestionMix,
           });
 
           return {
@@ -187,6 +191,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
                 semanticPart: "similar",
                 contentAttribute,
                 mediaType,
+                suggestionMix,
               });
               return {
                 rows: similarRows,
@@ -225,6 +230,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
           query,
           primaryRows,
           similarOffset,
+          similarLimit,
           recommendedOffset,
           semanticStatus: "idle",
         });
@@ -243,6 +249,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
         query,
         semanticRows: semantic.rows,
         similarOffset,
+        similarLimit,
         recommendedOffset,
         semanticStatus: semantic.status,
       });
@@ -277,6 +284,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
       primaryRows,
       semanticRows: semantic.rows,
       similarOffset,
+      similarLimit,
       recommendedOffset,
       semanticStatus: semantic.status,
     });
