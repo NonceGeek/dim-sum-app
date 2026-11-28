@@ -165,6 +165,8 @@ export default function SearchPage() {
     similarCursor,
     semanticPart: "similar",
     mediaType: urlMediaType,
+    mixSuggestions: true,
+    datasets: datasetName,
     enabled: semanticRequestEnabled,
   });
   // Recommended runs in parallel with similar. The server excludes the
@@ -182,6 +184,8 @@ export default function SearchPage() {
     recommendedCursor,
     semanticPart: "recommended",
     mediaType: urlMediaType,
+    mixSuggestions: true,
+    datasets: datasetName,
     enabled: recommendedRequestEnabled,
   });
   const isInitialSimilarLoading =
@@ -568,7 +572,7 @@ export default function SearchPage() {
                   aria-pressed={activePrimaryTerm === term}
                   onClick={() => handlePrimaryTermChange(term)}
                   className={cn(
-                    "rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "min-h-11 max-w-full break-words rounded-full border px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     activePrimaryTerm === term
                       ? "border-primary bg-primary/10 text-primary font-medium"
                       : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
