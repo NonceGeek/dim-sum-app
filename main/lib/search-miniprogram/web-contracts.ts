@@ -12,6 +12,7 @@ const input = z.object({
   dataset: z.string().min(1).max(500).optional(),
   contentAttribute: z.enum(["oral", "cultural_knowledge"]).optional(),
   mediaType: z.enum(["text", "audio", "video", "image", "model3d"]).optional(),
+  mixSuggestions: z.enum(["true", "false"]).default("true"),
 }).strict();
 export function parseWebSearch(params: URLSearchParams) {
   const keys = [...params.keys()];
@@ -19,4 +20,17 @@ export function parseWebSearch(params: URLSearchParams) {
   const parsed = input.safeParse(Object.fromEntries(params));
   if (!parsed.success) throw new SearchError(400, "INVALID_SEARCH_REQUEST", "查询参数无效，请按新版接口文档提交");
   return { ...parsed.data, requestId: parsed.data.requestId ?? randomUUID() };
+}
+
+const suggestionInput = z.object({
+  q: z.string().trim().max(100).default(""),
+  dataset: z.string().min(1).max(500).optional(),
+}).strict();
+
+export function parseSearchSuggestions(params: URLSearchParams) {
+  const keys = [...params.keys()];
+  if (new Set(keys).size !== keys.length) throw new SearchError(400, "INVALID_SEARCH_REQUEST", "查询参数不能重复");
+  const parsed = suggestionInput.safeParse(Object.fromEntries(params));
+  if (!parsed.success) throw new SearchError(400, "INVALID_SEARCH_REQUEST", "联想参数无效");
+  return parsed.data;
 }

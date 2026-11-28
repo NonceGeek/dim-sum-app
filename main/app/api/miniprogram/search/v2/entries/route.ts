@@ -12,6 +12,7 @@ export async function GET(req: NextRequest) {
     const input = parseWebSearch(req.nextUrl.searchParams);
     // Use the same normalized query in search and analytics.
     const url = new URL(req.url); url.searchParams.set("q", input.q);
+    url.searchParams.set("mixSuggestions", input.mixSuggestions);
     const result = await handleEntrySearch(new NextRequest(url), { app: "search-app", requestId: input.requestId });
     if (!result.ok) throw new SearchError(result.status === 400 ? 400 : 503,
       result.status === 400 ? "INVALID_SEARCH_REQUEST" : "SERVICE_UNAVAILABLE", "查询暂不可用，请稍后重试");

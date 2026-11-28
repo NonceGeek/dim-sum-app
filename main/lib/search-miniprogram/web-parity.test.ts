@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildEntryIdentity, type CorpusSearchRow } from "@/lib/search/entry-identity";
 import { toPublicEntry, toPublicSearch } from "./web-content";
-import { parseWebSearch } from "./web-contracts";
+import { parseWebSearch, parseSearchSuggestions } from "./web-contracts";
 const row = (extra: Partial<CorpusSearchRow> = {}) => ({
   id: BigInt(162), unique_id: "9fb359b2-f561-4264-8e5e-ec899fb0cab1", data: "帆船（哥德堡一号）",
   note: { context: { 描述: "文化资料", 粤语: "https://example.com/yue.m4a", voxel: "https://example.com/model", secret: "NEVER_EXPOSE" }, contributor: "NEVER_EXPOSE" },
@@ -57,6 +57,55 @@ test("v2 route rejects invalid parameters before any database request", async ()
   const response = await GET(new NextRequest("https://example.com/api/miniprogram/search/v2/entries?q=a&limit=20"));
   assert.equal(response.status, 400); assert.equal((await response.json()).error.code, "INVALID_SEARCH_REQUEST");
   assert.equal(response.headers.get("cache-control"), "private, no-store");
+});
+
+test("v2 defaults to mixed results and accepts only explicit true/false overrides", () => {
+  for (const suffix of ["", "&section=primary", "&section=semantic&semanticPart=similar&similarCursor=6", "&section=semantic&semanticPart=recommended&recommendedCursor=4&similarCursor=6"]) {
+    assert.equal(parseWebSearch(new URLSearchParams(`q=船${suffix}`)).mixSuggestions, "true");
+  }
+  for (const value of ["true", "false"]) {
+    assert.equal(parseWebSearch(new URLSearchParams(`q=船&mixSuggestions=${value}`)).mixSuggestions, value);
+  }
+  for (const suffix of ["mixSuggestions=1", "mixSuggestions=", "mixSuggestions=TRUE", "mixSuggestions=true&mixSuggestions=false", "unknown=1"]) {
+    assert.throws(() => parseWebSearch(new URLSearchParams(`q=船&${suffix}`)), (e: any) => e.code === "INVALID_SEARCH_REQUEST");
+  }
+});
+
+test("v2 suggestion route validates requests and returns ten public candidates without changing their identifiers", async () => {
+  const { NextRequest } = await import("next/server");
+  const { GET } = await import("../../app/api/miniprogram/search/v2/suggestions/route");
+  const { prisma } = await import("@/lib/prisma");
+  const original = prisma.$transaction;
+  const rows = Array.from({ length: 10 }, (_, i) => ({ id: String(i + 1), data: `船${i}`, category: "public" }));
+  let calls = 0;
+  prisma.$transaction = (async (callback: any) => callback({
+    $executeRawUnsafe: async () => 0,
+    $queryRaw: async (sql: any) => {
+      calls++;
+      assert.match(sql.sql, /limit 10/);
+      assert.match(sql.sql, /ds.is_public = true/);
+      assert.ok(sql.values.includes("public"));
+      return rows;
+    },
+  })) as typeof prisma.$transaction;
+  try {
+    for (const params of ["", "?q=%20%20"]) {
+      const response = await GET(new NextRequest(`https://example.com/api/miniprogram/search/v2/suggestions${params}`));
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { schemaVersion: 2, suggestions: [] });
+    }
+    for (const params of ["q=a&q=b", "q=a&limit=10", "dataset=", `q=${"a".repeat(101)}`]) {
+      const response = await GET(new NextRequest(`https://example.com/api/miniprogram/search/v2/suggestions?${params}`));
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).error.code, "INVALID_SEARCH_REQUEST");
+    }
+    assert.equal(calls, 0);
+    const response = await GET(new NextRequest("https://example.com/api/miniprogram/search/v2/suggestions?q=船&dataset=public"));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await response.json(), { schemaVersion: 2, suggestions: rows });
+    assert.equal(calls, 1);
+  } finally { prisma.$transaction = original; }
 });
 
 test("v2 audio events locate real assets/blocks/examples without inventing legacy sense indexes", async () => {
