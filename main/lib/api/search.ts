@@ -71,6 +71,7 @@ type EntrySearchParams = {
   section?: "all" | "primary" | "semantic";
   semanticPart?: "similar" | "recommended";
   mediaType?: EntryMediaType;
+  mixSuggestions?: boolean;
 };
 
 export function useSearchSuggestionsQuery(keyword: string, dataset: string, enabled = true) {
@@ -229,6 +230,7 @@ async function fetchEntrySearch({
   recommendedCursor,
   semanticPart,
   mediaType,
+  mixSuggestions,
 }: EntrySearchParams): Promise<EntrySearchResponse> {
   const params = new URLSearchParams();
   params.set("q", keyword);
@@ -241,6 +243,7 @@ async function fetchEntrySearch({
   } else if (primaryCorpusId !== undefined) {
     params.set("primaryCorpusId", String(primaryCorpusId));
   }
+  if (mixSuggestions) params.set("mixSuggestions", "true");
   if (semanticPart) params.set("semanticPart", semanticPart);
   if (mediaType) params.set("mediaType", mediaType);
   if (similarCursor) params.set("similarCursor", similarCursor);
@@ -316,6 +319,8 @@ export function useEntrySemanticSearchQuery(
     recommendedCursor?: string | null;
     semanticPart?: "similar" | "recommended";
     mediaType?: EntryMediaType;
+    mixSuggestions?: boolean;
+    datasets?: string[];
     enabled?: boolean;
   } = {},
 ) {
@@ -331,6 +336,8 @@ export function useEntrySemanticSearchQuery(
       options.similarCursor ?? null,
       options.recommendedCursor ?? null,
       options.mediaType ?? null,
+      options.mixSuggestions ?? false,
+      options.datasets?.join(",") ?? "all",
     ],
     queryFn: () =>
       fetchEntrySearch({
@@ -341,6 +348,8 @@ export function useEntrySemanticSearchQuery(
         similarCursor: options.similarCursor,
         recommendedCursor: options.recommendedCursor,
         mediaType: options.mediaType,
+        mixSuggestions: options.mixSuggestions,
+        datasets: options.datasets,
       }),
     enabled: (options.enabled ?? true) && !!keyword.trim(),
     staleTime: 0,

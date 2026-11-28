@@ -1104,7 +1104,7 @@ function ResultSection({
   const gridClass =
     columns === 4
       ? "grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
-      : "grid gap-4 sm:grid-cols-3";
+      : "grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3";
   const entriesKey = entries.map((entry) => entry.entryId).join("|") || "empty";
 
   return (

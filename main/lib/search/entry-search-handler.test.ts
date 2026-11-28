@@ -166,3 +166,55 @@ test("recommended excludes the media-filtered similar page on both paths", async
     assert.match(cte(sql, "recommended_ranked"), /not exists \(\s*select 1 from similar_ids s where s\.id = c\.id/);
   }
 });
+
+
+test("mixed web results use six-item cursors on normal and fallback paths", async () => {
+  for (const fallback of [false, true]) {
+    globalThis.fetch = async () => fallback
+      ? Response.json({ error: "offline" }, { status: 502 }) : embedding();
+    const rows = Array.from({ length: 6 }, (_, index) => ({
+      ...primary, section: "similar", id: BigInt(200 + index),
+      unique_id: `mixed-${index}`, item_order: index,
+    }));
+    const queries = mockTransactions(() => rows);
+    const response = await request("船&section=semantic&semanticPart=similar&mixSuggestions=true&dataset=public&primaryCorpusId=162&similarCursor=6");
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.similar.length, 6);
+    assert.equal(result.cursors.similarNext, "12");
+    const sql = queries[0].sql;
+    assert.match(sql, /suggested_entries as/);
+    assert.match(sql, /c.category in/);
+    assert.ok(queries[0].values.includes("public"));
+    assert.match(cte(sql, "similar_scored"), /from mixed_similar_candidates sc/);
+    assert.match(cte(sql, "similar_scored"), /group by c.id/);
+    assert.match(cte(sql, "similar_ranked"), /tag_rank <=/);
+    assert.match(cte(sql, "similar_ranked"), /exists \(select 1 from similar_candidates/);
+    assert.match(cte(sql, "recommended_ranked"), /select 1 from similar_ids s where s.id = c.id/);
+  }
+});
+
+test("mixed suggestions exclude the original primary and obey media filters on both paths", async () => {
+  for (const path of ["semantic", "fallback"] as const) {
+    const queries = mockTransactions(() => []);
+    const common = {
+      query: "船", primaryCorpusId: BigInt(162), similarOffset: 0,
+      recommendedOffset: 0, contentAttribute: null, mediaType: "model3d" as const,
+      suggestionMix: { datasets: ["public"] },
+    };
+    if (path === "semantic") await fetchSemanticSearchRows({ ...common, queryEmbeddingText: "[0.25]", semanticPart: "recommended" });
+    else await fetchAggregatedSearchRows(common);
+    const sql = queries[0].sql;
+    assert.match(sql, /s.id::bigint <> coalesce/);
+    assert.match(sql, /s.data is distinct from/);
+    assert.match(cte(sql, "similar_ranked"), /s.media_types @>/);
+    assert.match(sql, /select id, 0::float8 as score from suggestion_terms/);
+  }
+});
+
+test("mixed pages do not offer another page when fewer than six items remain", async () => {
+  mockTransactions(() => [{ ...primary, section: "similar" }]);
+  const result = await (await request("船&section=semantic&mixSuggestions=true")).json();
+  assert.equal(result.similar.length, 1);
+  assert.equal(result.cursors.similarNext, null);
+});
