@@ -37,6 +37,7 @@ import { SearchHeader } from "@/components/layout/search-header";
 import { MinimalFooter } from "../_components/minimal-footer";
 import type { EntryMediaType } from "@/lib/search/entry-identity";
 import { track } from "@/lib/analytics/client";
+import { primarySuggestionTerms } from "@/lib/search/primary-suggestion-terms";
 
 type SearchMediaFilter = EntryMediaType;
 
@@ -124,11 +125,11 @@ export default function SearchPage() {
     defaultPrimary?.entryName ??
     urlKeyword;
   const primaryTerms = useMemo(
-    () => Array.from(new Set([
-      ...(defaultPrimary ? [defaultPrimaryTerm] : []),
-      ...(selectedPrimaryTerm ? [selectedPrimaryTerm] : []),
-      ...(suggestions ?? []).map((item) => item.data),
-    ])).slice(0, 6),
+    () => primarySuggestionTerms(
+      defaultPrimary ? defaultPrimaryTerm : undefined,
+      (suggestions ?? []).map((item) => item.data),
+      selectedPrimaryTerm,
+    ),
     [defaultPrimary, defaultPrimaryTerm, selectedPrimaryTerm, suggestions],
   );
   const activePrimaryTerm = selectedPrimaryTerm || defaultPrimaryTerm;
@@ -569,16 +570,17 @@ export default function SearchPage() {
                 <button
                   key={term}
                   type="button"
+                  title={term}
                   aria-pressed={activePrimaryTerm === term}
                   onClick={() => handlePrimaryTermChange(term)}
                   className={cn(
-                    "min-h-11 max-w-full break-words rounded-full border px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "inline-flex h-8 min-w-[3.25rem] max-w-full items-center justify-center rounded-full border px-3 text-sm font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     activePrimaryTerm === term
-                      ? "border-primary bg-primary/10 text-primary font-medium"
+                      ? "border-primary bg-primary/10 text-primary"
                       : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
                   )}
                 >
-                  {term}
+                  <span className="min-w-0 truncate">{term}</span>
                 </button>
               ))}
               {switchingPrimary && !primaryTerms.includes(defaultPrimaryTerm) && (
