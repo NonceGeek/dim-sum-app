@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { semanticTransactionBudget } from "./search-deadline";
 import { getPrimarySearchTerms } from "@/lib/search/search-terms";
 import { prisma } from "@/lib/prisma";
 import { buildSuggestionsSql, suggestionOrder } from "./suggestions";
@@ -20,7 +21,6 @@ const publicCorpusCte = Prisma.sql`public_corpus as not materialized (
 
 const SIMILAR_LIMIT = 3;
 const RECOMMENDED_LIMIT = 4;
-const SEMANTIC_STATEMENT_TIMEOUT_MS = 8_000;
 const OFFLINE_NEIGHBORS_ENABLED =
   process.env.SEARCH_OFFLINE_NEIGHBORS_ENABLED === "true";
 const OFFLINE_NEIGHBORS_WEIGHT = parsePositiveIntegerEnvironment(
@@ -386,11 +386,13 @@ async function fetchAggregatedSearchRows(params: {
   contentAttribute: ContentAttributeFilter | null;
   mediaType: MediaTypeFilter | null;
   suggestionMix?: SuggestionMix;
+  deadline?: number;
 }): Promise<AggregatedSearchRow[]> {
+  const budget = semanticTransactionBudget(params.deadline);
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe(
-        `SET LOCAL statement_timeout = '${SEMANTIC_STATEMENT_TIMEOUT_MS}ms'`,
+        `SET LOCAL statement_timeout = '${budget.statementTimeout}ms'`,
       );
       return tx.$queryRaw<AggregatedSearchRow[]>(Prisma.sql`
       with ${publicCorpusCte}, primary_row as (
@@ -745,7 +747,7 @@ async function fetchAggregatedSearchRows(params: {
         rr.item_order
     `);
     },
-    { maxWait: 2_000, timeout: SEMANTIC_STATEMENT_TIMEOUT_MS + 2_000 },
+    { maxWait: budget.maxWait, timeout: budget.timeout },
   );
 }
 
@@ -759,7 +761,9 @@ async function fetchSemanticSearchRows(params: {
   contentAttribute: ContentAttributeFilter | null;
   mediaType: MediaTypeFilter | null;
   suggestionMix?: SuggestionMix;
+  deadline?: number;
 }): Promise<AggregatedSearchRow[]> {
+  const budget = semanticTransactionBudget(params.deadline);
   const primarySeedCondition =
     params.primaryCorpusId === null
       ? Prisma.sql`false`
@@ -848,7 +852,7 @@ async function fetchSemanticSearchRows(params: {
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe(
-        `SET LOCAL statement_timeout = '${SEMANTIC_STATEMENT_TIMEOUT_MS}ms'`,
+        `SET LOCAL statement_timeout = '${budget.statementTimeout}ms'`,
       );
       return tx.$queryRaw<AggregatedSearchRow[]>(Prisma.sql`
       with ${publicCorpusCte}, primary_seed as (
@@ -1105,7 +1109,7 @@ async function fetchSemanticSearchRows(params: {
         rr.item_order
     `);
     },
-    { maxWait: 2_000, timeout: SEMANTIC_STATEMENT_TIMEOUT_MS + 2_000 },
+    { maxWait: budget.maxWait, timeout: budget.timeout },
   );
 }
 
