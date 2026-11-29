@@ -5,6 +5,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { handleEntrySearch } from "./entry-search-handler";
 import { fetchAggregatedSearchRows, fetchSemanticSearchRows } from "./entry-search";
+import { SEARCH_RESPONSE_BUDGET_MS, semanticTransactionBudget, SearchDeadlineExceeded } from "./search-deadline";
 
 const originalTransaction = prisma.$transaction;
 const originalFetch = globalThis.fetch;
@@ -112,6 +113,63 @@ test("expired semantic transaction preserves primary without another expensive f
   assert.equal(result.sectionStatus.semantic, "error");
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.equal(queries.length, 2);
+});
+
+test("semantic statement timeout preserves primary without serial similar-only and aggregate retries", async () => {
+  const queries = mockTransactions((_sql, i) => {
+    if (i === 0) return [primary];
+    throw new Prisma.PrismaClientKnownRequestError("statement timeout", {
+      code: "P2010", clientVersion: "6.19.0", meta: { code: "57014" },
+    });
+  });
+  const response = await request("semantic-statement-timeout-test");
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.primary.corpusId, 162);
+  assert.equal(result.sectionStatus.semantic, "error");
+  assert.equal(queries.length, 2);
+});
+
+test("stalled semantic SQL returns primary within the shared response budget", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let finish!: (rows: unknown[]) => void;
+  const queries = mockTransactions((_sql, i) => i === 0 ? [primary] : new Promise(resolve => { finish = resolve; }));
+  const pending = request("stalled-semantic-test");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(queries.length, 2);
+  t.mock.timers.tick(SEARCH_RESPONSE_BUDGET_MS);
+  const response = await pending;
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.primary.corpusId, 162);
+  assert.equal(result.sectionStatus.semantic, "error");
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  finish([]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(queries.length, 2);
+});
+
+test("stalled embedding cannot launch semantic SQL after the response deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let finish!: (response: Response) => void;
+  globalThis.fetch = () => new Promise<Response>(resolve => { finish = resolve; });
+  const queries = mockTransactions(() => [primary]);
+  const pending = request("stalled-embedding-test");
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(SEARCH_RESPONSE_BUDGET_MS);
+  const result = await (await pending).json();
+  assert.equal(result.primary.corpusId, 162);
+  assert.equal(result.sectionStatus.semantic, "error");
+  finish(embedding());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(queries.length, 1);
+});
+
+test("semantic transaction and pool wait share the remaining request budget", () => {
+  const budget = semanticTransactionBudget(Date.now() + 3_000);
+  assert.ok(budget.maxWait + budget.timeout <= 3_000);
+  assert.ok(budget.statementTimeout < budget.timeout);
+  assert.throws(() => semanticTransactionBudget(Date.now() - 1), SearchDeadlineExceeded);
 });
 
 async function relatedSql(path: "semantic" | "fallback", semanticPart: "all" | "similar" | "recommended", mediaType: "model3d" | "text" | null) {

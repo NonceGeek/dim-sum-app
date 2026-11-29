@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { recordServerEvent } from "@/lib/analytics/server";
 import { publicApi } from "@/lib/auth";
-import { databaseErrorResponse, isPrismaStatementTimeout, isPrismaTransientDatabaseError } from "@/lib/prisma-errors";
+import { databaseErrorResponse, isPrismaTransientDatabaseError } from "@/lib/prisma-errors";
 import { getQueryEmbeddingText } from "@/lib/search/query-embedding";
 import type { EntrySearchResponse } from "@/lib/search/entry-identity";
 import {
@@ -11,15 +11,18 @@ import {
   buildResponse, fetchPrimarySearchRows, fetchAggregatedSearchRows, fetchSemanticSearchRows,
 } from "@/lib/search/entry-search";
 
+import { SEARCH_RESPONSE_BUDGET_MS, SearchDeadlineExceeded, withinSearchDeadline } from "./search-deadline";
+
 type SemanticReason =
   | "embedding_failed"
   | "semantic_failed"
-  | "statement_timeout_similar_only"
+  | "response_deadline"
   | "transient_db_error"
   | "fallback_failed";
 
 export async function handleEntrySearch(req: NextRequest, analytics: { app?: "search-app"; requestId?: string; recordWebSearch?: boolean } = {}) {
   const startedAt = performance.now();
+  const deadline = Date.now() + SEARCH_RESPONSE_BUDGET_MS;
   return publicApi(req, async () => {
     const { searchParams } = new URL(req.url);
     const query = (searchParams.get("q") ?? "").trim();
@@ -120,7 +123,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
 
     const loadEmbedding = async (): Promise<string | null> => {
       try {
-        return await getQueryEmbeddingText(query);
+        return await withinSearchDeadline(deadline, () => getQueryEmbeddingText(query));
       } catch (error) {
         logFailure("embedding; using fallback", error);
         return null;
@@ -148,6 +151,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
           contentAttribute,
           mediaType,
           suggestionMix,
+          deadline,
         });
         return {
           rows: filterRows(
@@ -172,6 +176,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
             contentAttribute,
             mediaType,
             suggestionMix,
+            deadline,
           });
 
           return {
@@ -180,28 +185,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
           };
         } catch (error) {
           logFailure("semantic", error);
-          if (isPrismaStatementTimeout(error) && semanticPart === "all") {
-            try {
-              const similarRows = await fetchSemanticSearchRows({
-                query,
-                queryEmbeddingText,
-                primaryCorpusId: seedCorpusId,
-                similarOffset,
-                recommendedOffset,
-                semanticPart: "similar",
-                contentAttribute,
-                mediaType,
-                suggestionMix,
-              });
-              return {
-                rows: similarRows,
-                status: "fallback",
-                reason: "statement_timeout_similar_only",
-              };
-            } catch (similarError) {
-              logFailure("similar-only fallback", similarError);
-            }
-          }
+          if (error instanceof SearchDeadlineExceeded) throw error;
           if (isPrismaTransientDatabaseError(error)) {
             return { rows: [], status: "error", reason: "transient_db_error" };
           }
@@ -212,10 +196,21 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
         return await fetchFallback();
       } catch (error) {
         logFailure("fallback", error);
+        if (error instanceof SearchDeadlineExceeded) throw error;
         if (isPrismaTransientDatabaseError(error)) {
           return { rows: [], status: "error", reason: "fallback_failed" };
         }
         throw error;
+      }
+    };
+
+    const loadSemantic = async (seed = primaryCorpusId, embedding?: Promise<string | null>) => {
+      try {
+        return await withinSearchDeadline(deadline, () => fetchSemantic(seed, embedding));
+      } catch (error) {
+        if (!(error instanceof SearchDeadlineExceeded)) throw error;
+        logFailure("response deadline", error);
+        return { rows: [], status: "error" as const, reason: "response_deadline" as const };
       }
     };
 
@@ -244,7 +239,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
     }
 
     if (section === "semantic") {
-      const semantic = await fetchSemantic();
+      const semantic = await loadSemantic();
       const response = buildResponse({
         query,
         semanticRows: semantic.rows,
@@ -277,7 +272,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
       return databaseErrorResponse(error, "Entry primary search failed");
     }
     const seedCorpusId = primaryRows.find((row) => row.section === "primary")?.id ?? null;
-    const semantic = await fetchSemantic(seedCorpusId === null ? null : BigInt(seedCorpusId), embeddingRequest);
+    const semantic = await loadSemantic(seedCorpusId === null ? null : BigInt(seedCorpusId), embeddingRequest);
 
     const response = buildResponse({
       query,
