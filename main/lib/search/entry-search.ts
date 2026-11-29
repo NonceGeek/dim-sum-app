@@ -357,9 +357,9 @@ function suggestionMixCtes(query: string, mix: SuggestionMix | undefined, seed: 
 function mixedSimilarCandidates(mix: SuggestionMix | undefined) {
   return mix ? Prisma.sql`
     mixed_similar_candidates as (
-      select id, score from similar_candidates
+      select id, score, true as is_related from similar_candidates
       union all
-      select id, 0::float8 as score from suggestion_terms
+      select id, 0::float8 as score, false as is_related from suggestion_terms
     ),
   ` : Prisma.empty;
 }
@@ -372,7 +372,7 @@ function mixedSimilarOrder(mix: SuggestionMix | undefined, seed: Prisma.Sql) {
     case
       when s.id in (select id from suggestion_terms where tag_rank <=
         case when exists (select 1 from ${seed}) then 5 else 6 end) then 0
-      when exists (select 1 from similar_candidates sc where sc.id = s.id) then 1
+      when s.is_related then 1
       else 2
     end,
   ` : Prisma.empty;
@@ -506,6 +506,7 @@ async function fetchAggregatedSearchRows(params: {
         select
           c.id,
           sum(sc.score) + ln(c.view_num::float + 1) as score,
+          ${params.suggestionMix ? Prisma.sql`bool_or(sc.is_related) as is_related,` : Prisma.empty}
           c.bookmark_num,
           c.liked_num,
           c.media_types
@@ -911,6 +912,7 @@ async function fetchSemanticSearchRows(params: {
         select
           c.id,
           sum(sc.score) + ln(c.view_num::float + 1) as score,
+          ${params.suggestionMix ? Prisma.sql`bool_or(sc.is_related) as is_related,` : Prisma.empty}
           c.bookmark_num,
           c.liked_num,
           c.media_types

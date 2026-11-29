@@ -247,7 +247,7 @@ test("mixed web results use six-item cursors on normal and fallback paths", asyn
     assert.match(cte(sql, "similar_scored"), /from mixed_similar_candidates sc/);
     assert.match(cte(sql, "similar_scored"), /group by c.id/);
     assert.match(cte(sql, "similar_ranked"), /tag_rank <=/);
-    assert.match(cte(sql, "similar_ranked"), /exists \(select 1 from similar_candidates/);
+    assert.match(cte(sql, "similar_ranked"), /when s.is_related then 1/);
     assert.match(cte(sql, "recommended_ranked"), /select 1 from similar_ids s where s.id = c.id/);
   }
 });
@@ -266,7 +266,7 @@ test("mixed suggestions exclude the original primary and obey media filters on b
     assert.match(sql, /s.id::bigint <> coalesce/);
     assert.match(sql, /s.data is distinct from/);
     assert.match(cte(sql, "similar_ranked"), /s.media_types @>/);
-    assert.match(sql, /select id, 0::float8 as score from suggestion_terms/);
+    assert.match(sql, /select id, 0::float8 as score, false as is_related from suggestion_terms/);
   }
 });
 
@@ -275,4 +275,31 @@ test("mixed pages do not offer another page when fewer than six items remain", a
   const result = await (await request("船&section=semantic&mixSuggestions=true")).json();
   assert.equal(result.similar.length, 1);
   assert.equal(result.cursors.similarNext, null);
+});
+
+// Mixed ranking must not rescan the complete candidate CTE for every result.
+// Carry membership through aggregation so overlapping suggestions retain it.
+test("mixed ranking aggregates related membership on semantic and fallback paths", async () => {
+  for (const fallback of [false, true]) {
+    globalThis.fetch = async () => fallback
+      ? Response.json({ error: "offline" }, { status: 502 }) : embedding();
+    const queries = mockTransactions(() => []);
+    await request(`membership-${fallback}&section=semantic&mixSuggestions=true&primaryCorpusId=162`);
+    const sql = queries[0].sql;
+    assert.match(sql, /select id, score, true as is_related from similar_candidates/);
+    assert.match(sql, /select id, 0::float8 as score, false as is_related from suggestion_terms/);
+    assert.match(sql, /bool_or\(sc.is_related\) as is_related/);
+    assert.match(sql, /when s.is_related then 1/);
+    assert.doesNotMatch(sql, /exists \(select 1 from similar_candidates sc where sc.id = s.id\)/);
+  }
+});
+
+test("successful search exposes stage timings without query content", async () => {
+  mockTransactions((_sql, i) => i === 0 ? [primary] : []);
+  const response = await request("timing-test");
+  const timing = response.headers.get("Server-Timing")!;
+  for (const stage of ["primary", "embedding", "semantic_sql", "total"]) {
+    assert.match(timing, new RegExp(`${stage};dur=\\d+\\.\\d`));
+  }
+  assert.ok(!timing.includes("timing-test"));
 });
