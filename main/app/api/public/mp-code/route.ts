@@ -1,0 +1,78 @@
+import { NextRequest, NextResponse } from "next/server";
+import { clientIpHash } from "@/lib/library/submission-guard";
+import { MP_CODE_SOURCES, type MpCodeSource } from "@/lib/mp-code/constants";
+import { createWindowLimiter } from "@/lib/mp-code/rate-limit";
+import { getOrCreateMpCode } from "@/lib/mp-code/service";
+import { sceneForCode } from "@/lib/mp-code/short-code";
+import { getMpCodeTarget, parseTargetParams } from "@/lib/mp-code/targets";
+import { generateUnlimitedCode, WXA_CODE_ENVIRONMENTS, WxaCodeError, type WxaCodeEnvironment } from "@/lib/wechat/wxacode";
+
+export const dynamic = "force-dynamic";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WINDOW_MS = 10 * 60 * 1000;
+/** Codes carrying a share id; past this an IP gets the target's untracked (cacheable) code. */
+const TRACKED_PER_WINDOW = 30;
+/** All code requests; past this an IP is refused, protecting the WeChat call quota. */
+const REQUESTS_PER_WINDOW = 120;
+const trackedLimiter = createWindowLimiter({ limit: TRACKED_PER_WINDOW, windowMs: WINDOW_MS });
+const requestLimiter = createWindowLimiter({ limit: REQUESTS_PER_WINDOW, windowMs: WINDOW_MS });
+
+const NO_STORE = { "Cache-Control": "no-store" };
+function fail(status: number, code: string, error: string) {
+  return NextResponse.json({ error, code }, { status, headers: NO_STORE });
+}
+
+/** release by default; preview deployments may set WECHAT_MP_CODE_ENV_VERSION=trial. */
+function codeEnvironment(): WxaCodeEnvironment {
+  const value = process.env.WECHAT_MP_CODE_ENV_VERSION;
+  return WXA_CODE_ENVIRONMENTS.includes(value as WxaCodeEnvironment) ? (value as WxaCodeEnvironment) : "release";
+}
+
+/**
+ * Public miniprogram code (#591).
+ * GET /api/public/mp-code?target=<id>&<target params>&source=<source>[&sid=<uuid>]
+ * Returns the PNG; failures return JSON `{ error, code }` and the page hides the code.
+ */
+export async function GET(req: NextRequest) {
+  const search = req.nextUrl.searchParams;
+  const targetId = search.get("target") ?? "";
+  const target = getMpCodeTarget(targetId);
+  if (!target) return fail(400, "INVALID_TARGET", "Unknown target");
+  const params = parseTargetParams(target, search);
+  if (!params) return fail(400, "INVALID_PARAMS", "Invalid target parameters");
+  const source = search.get("source") ?? "";
+  if (!MP_CODE_SOURCES.includes(source as MpCodeSource)) return fail(400, "INVALID_SOURCE", "Invalid source");
+  const sid = search.get("sid");
+  if (sid !== null && !UUID.test(sid)) return fail(400, "INVALID_SID", "Invalid sid");
+
+  const ip = clientIpHash(req);
+  if (!requestLimiter.hit(ip)) return fail(429, "RATE_LIMITED", "Too many requests");
+  const shareId = sid && trackedLimiter.hit(ip) ? sid.toLowerCase() : null;
+
+  try {
+    if (!(await target.validate(params))) return fail(404, "NOT_FOUND", "Target not found");
+  } catch (error) {
+    console.warn("mp-code: target validation failed", error);
+    return fail(503, "UNAVAILABLE", "Temporarily unavailable");
+  }
+
+  let image: { bytes: Buffer; contentType: string };
+  try {
+    const code = await getOrCreateMpCode({ target: targetId, params, shareId, source });
+    image = await generateUnlimitedCode(target.app, { scene: sceneForCode(code), page: target.page, env: codeEnvironment() });
+  } catch (error) {
+    console.warn("mp-code: generation failed", error);
+    if (error instanceof WxaCodeError && error.code === "NOT_CONFIGURED") return fail(503, "NOT_CONFIGURED", "Miniprogram code is not configured");
+    return fail(502, "GENERATION_FAILED", "Failed to generate miniprogram code");
+  }
+
+  return new NextResponse(new Uint8Array(image.bytes), {
+    headers: {
+      "Content-Type": image.contentType,
+      // A tracked code is per share; an untracked one is the same for everyone. A request
+      // that asked for a share id but was rate limited must not be cached under that URL.
+      "Cache-Control": shareId ? "private, max-age=3600" : sid ? "no-store" : "public, max-age=86400, s-maxage=86400",
+    },
+  });
+}

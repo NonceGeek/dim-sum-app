@@ -51,6 +51,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useTheme } from "next-themes";
 import domtoimage from "dom-to-image";
 import { cn } from "@/lib/utils";
+import { MiniprogramCode } from "@/components/mp-code/miniprogram-code";
 
 type EntrySearchSectionsProps = {
   result: EntrySearchResponse;
@@ -545,6 +546,7 @@ function SharePreview({
     copyLink: string;
     openCard: string;
     copied: string;
+    mpCodeCaption: string;
 
     jyutping: string;
     singer: string;
@@ -741,9 +743,22 @@ function SharePreview({
               )}
             </dl>
 
-            <p className="mt-6 font-mono text-xs text-muted-foreground">
-              {labels.uniqueId}: {compactId(entry.entryId)}
-            </p>
+            <div className="mt-6 flex items-end justify-between gap-4">
+              <p className="font-mono text-xs text-muted-foreground">
+                {labels.uniqueId}: {compactId(entry.entryId)}
+              </p>
+              {/* Inside the captured preview, so the downloaded image carries the code (#591). */}
+              <MiniprogramCode
+                target="search-app.entry-detail"
+                params={{ entryId: entry.entryId }}
+                entryId={entry.entryId}
+                source="web_share_card"
+                shareId={shareId}
+                caption={labels.mpCodeCaption}
+                className="w-40 shrink-0"
+                imageClassName="w-24 sm:w-28"
+              />
+            </div>
           </div>
         </div>
 
@@ -1466,6 +1481,7 @@ export function EntrySearchSections({
           copyLink: t("copyLink"),
           openCard: t("openCard"),
           copied: t("copied"),
+          mpCodeCaption: t("mpCodeCaption"),
           jyutping: t("jyutping"),
           singer: t("singer"),
           meaning: t("meaning"),
