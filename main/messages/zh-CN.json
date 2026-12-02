@@ -1041,6 +1041,7 @@
     "sharePreviewTitle": "分享卡片预览",
     "downloadImage": "下载图片",
     "downloadImageFailed": "图片生成失败",
+    "mpCodeLoading": "小程序码加载中…",
     "copyLink": "复制链接",
     "openCard": "发布到社群",
     "mpCodeCaption": "微信扫码，在「粤语随手查」小程序打开",
