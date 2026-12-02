@@ -1040,6 +1040,7 @@
     "sharePreviewTitle": "Share card preview",
     "downloadImage": "Download image",
     "downloadImageFailed": "Failed to generate image",
+    "mpCodeLoading": "Loading miniprogram code…",
     "copyLink": "Copy link",
     "openCard": "Post to community",
     "mpCodeCaption": "Scan with WeChat to open in the 粤语随手查 miniprogram",

@@ -51,7 +51,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { useTheme } from "next-themes";
 import domtoimage from "dom-to-image";
 import { cn } from "@/lib/utils";
-import { MiniprogramCode } from "@/components/mp-code/miniprogram-code";
+import { MiniprogramCode, type MpCodeStatus } from "@/components/mp-code/miniprogram-code";
+import { prefetchMpCode } from "@/lib/mp-code/client";
+import { mpCodeImageUrl } from "@/lib/mp-code/constants";
 
 type EntrySearchSectionsProps = {
   result: EntrySearchResponse;
@@ -529,6 +531,22 @@ function ShareOpenReporter({ entryId, shareId }: { entryId: string; shareId: str
   return null;
 }
 
+/** The element's painted background color, falling back when it is transparent. */
+function renderedBackground(element: HTMLElement, fallback: string) {
+  const color = getComputedStyle(element).backgroundColor;
+  return !color || color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color) ? fallback : color;
+}
+
+/** The share card's miniprogram code; shared by the prefetch and the card itself (#591). */
+function shareCardMpCodeUrl(entryId: string, shareId: string) {
+  return mpCodeImageUrl({
+    target: "search-app.entry-detail",
+    params: { entryId },
+    source: "web_share_card",
+    shareId,
+  });
+}
+
 function SharePreview({
   entry,
   shareId,
@@ -543,6 +561,7 @@ function SharePreview({
     uniqueId: string;
     downloadImage: string;
     downloadImageFailed: string;
+    mpCodeLoading: string;
     copyLink: string;
     openCard: string;
     copied: string;
@@ -566,8 +585,11 @@ function SharePreview({
   onOpenChange: (open: boolean) => void;
   shareId: string | null;
 }) {
-  const { theme } = useTheme();
+  // resolvedTheme: with the default "system" theme, `theme` is "system", not "dark".
+  const { resolvedTheme } = useTheme();
   const previewRef = useRef<HTMLDivElement>(null);
+  // The download waits for the code so the image never captures the placeholder.
+  const [mpCodeStatus, setMpCodeStatus] = useState<MpCodeStatus>("loading");
 
   if (!entry || !shareId) return null;
 
@@ -580,13 +602,14 @@ function SharePreview({
   const contributorId = entry.source.contributorIds.filter(Boolean).join(", ");
   const pronunciations = getSharePronunciations(entry);
   async function handleDownloadImage() {
-    if (!previewRef.current || !entry) return;
+    if (!previewRef.current || !entry || mpCodeStatus === "loading") return;
 
     try {
       const dataUrl = await domtoimage.toPng(previewRef.current, {
         quality: 1,
         cacheBust: true,
-        bgcolor: theme === "dark" ? "#020817" : "#ffffff",
+        // bgcolor overrides the card's own background, so use what is actually rendered.
+        bgcolor: renderedBackground(previewRef.current, resolvedTheme === "dark" ? "#020817" : "#ffffff"),
         width: previewRef.current.offsetWidth * 2,
         height: previewRef.current.offsetHeight * 2,
         style: {
@@ -755,6 +778,7 @@ function SharePreview({
                 source="web_share_card"
                 shareId={shareId}
                 caption={labels.mpCodeCaption}
+                onStatusChange={setMpCodeStatus}
                 className="w-40 shrink-0"
                 imageClassName="w-24 sm:w-28"
               />
@@ -768,8 +792,10 @@ function SharePreview({
             variant="outline"
             className="flex-1 sm:flex-none"
             onClick={handleDownloadImage}
+            disabled={mpCodeStatus === "loading"}
+            aria-busy={mpCodeStatus === "loading"}
           >
-            {labels.downloadImage}
+            {mpCodeStatus === "loading" ? labels.mpCodeLoading : labels.downloadImage}
           </Button>
           <Button
             type="button"
@@ -793,7 +819,7 @@ function SharePreview({
               asChild
             >
               <a
-                href={entry.share.cardUrl + `&mode=${theme === "dark" ? "dark" : "light"}`}
+                href={entry.share.cardUrl + `&mode=${resolvedTheme === "dark" ? "dark" : "light"}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() =>
@@ -821,6 +847,7 @@ function PrimaryEntry({
   isEditLoading,
   onEdit,
   onShare,
+  onSharePrepare,
   returnQuery,
 }: {
   entry: EntryIdentity;
@@ -841,6 +868,8 @@ function PrimaryEntry({
   isEditLoading: boolean;
   onEdit?: (entry: EntryIdentity) => void;
   onShare: (entry: EntryIdentity) => void;
+  /** Hover/focus on the share button: start loading the share card's code early. */
+  onSharePrepare?: (entry: EntryIdentity) => void;
   returnQuery?: string;
 }) {
   const displayJyutping = primaryJyutping(entry);
@@ -874,6 +903,8 @@ function PrimaryEntry({
               size="icon"
               className="h-8 w-8 rounded-md text-muted-foreground hover:bg-primary/10 hover:text-primary"
               aria-label={labels.share}
+              onPointerEnter={() => onSharePrepare?.(entry)}
+              onFocus={() => onSharePrepare?.(entry)}
               onClick={() => onShare(entry)}
             >
               <Share2 className="h-4 w-4" />
@@ -1288,6 +1319,15 @@ export function EntrySearchSections({
   const { user } = useAuthStore();
   const [shareEntry, setShareEntry] = useState<EntryIdentity | null>(null);
   const [shareId, setShareId] = useState<string | null>(null);
+  // share_id reserved on hover/focus so the code can load before the click (#591).
+  const preparedShare = useRef<{ entryId: string; shareId: string } | null>(null);
+  const prepareShare = useCallback((entry: EntryIdentity) => {
+    if (preparedShare.current?.entryId !== entry.entryId) {
+      preparedShare.current = { entryId: entry.entryId, shareId: newAnalyticsId() };
+    }
+    prefetchMpCode(shareCardMpCodeUrl(entry.entryId, preparedShare.current.shareId));
+    return preparedShare.current.shareId;
+  }, []);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [audioPlayback, setAudioPlayback] = useState<CardAudioPlayback>({
     entryId: null,
@@ -1408,9 +1448,13 @@ export function EntrySearchSections({
           canEdit={canEditEntry(result.primary, user)}
           isEditLoading={editingEntryId === result.primary.entryId}
           onEdit={handleEditEntry}
+          onSharePrepare={prepareShare}
           onShare={(entry) => {
-            // A new share_id per opening; share_card_open fires once the preview renders.
-            setShareId(newAnalyticsId());
+            // A new share_id per opening (reused from the hover reservation, then released);
+            // share_card_open fires once the preview renders.
+            const nextShareId = prepareShare(entry);
+            preparedShare.current = null;
+            setShareId(nextShareId);
             setShareEntry(entry);
           }}
           returnQuery={result.query}
@@ -1478,6 +1522,7 @@ export function EntrySearchSections({
           uniqueId: t("uniqueId"),
           downloadImage: t("downloadImage"),
           downloadImageFailed: t("downloadImageFailed"),
+          mpCodeLoading: t("mpCodeLoading"),
           copyLink: t("copyLink"),
           openCard: t("openCard"),
           copied: t("copied"),
