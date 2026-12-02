@@ -22,6 +22,19 @@
     },
     "app/api/assistant/quota/route.ts": {
       "regions": ["sin1"]
+    },
+    "app/api/miniprogram/assistant/chat/route.ts": {
+      "regions": ["sin1"],
+      "maxDuration": 60
+    },
+    "app/api/miniprogram/assistant/conversations/route.ts": {
+      "regions": ["sin1"]
+    },
+    "app/api/miniprogram/assistant/conversations/[id]/route.ts": {
+      "regions": ["sin1"]
+    },
+    "app/api/miniprogram/assistant/quota/route.ts": {
+      "regions": ["sin1"]
     }
   },
   "crons": [

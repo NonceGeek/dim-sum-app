@@ -63,13 +63,24 @@ export async function findOwnedConversation(id: string, userId: string) {
  * 客户端为新会话生成 id；首条消息时创建会话。
  * id 已被他人或已删除会话占用时返回 null。
  */
-export async function ensureConversation(id: string, userId: string, firstText: string) {
+export async function ensureConversation(
+  id: string,
+  userId: string,
+  firstText: string,
+  origin: { client?: string; source?: string | null } = {},
+) {
   const existing = await prisma.assistant_conversations.findUnique({ where: { id } });
   if (existing) {
     return existing.user_id === userId && !existing.deleted_at ? existing : null;
   }
   return prisma.assistant_conversations.create({
-    data: { id, user_id: userId, title: firstText.trim().slice(0, TITLE_LENGTH) || null },
+    data: {
+      id,
+      user_id: userId,
+      title: firstText.trim().slice(0, TITLE_LENGTH) || null,
+      client: origin.client ?? "web",
+      source: origin.source ?? null,
+    },
   });
 }
 

@@ -19,7 +19,7 @@ import { hydrateBlocks } from "./hydrate";
 const MEANING_PREVIEW_LENGTH = 300;
 
 // 给模型看的精简语料信息；完整数据只在组件里展示
-function summarizeEntry(entry: EntryIdentity) {
+export function summarizeEntry(entry: EntryIdentity) {
   return {
     corpusId: entry.corpusId,
     text: entry.entryName,
