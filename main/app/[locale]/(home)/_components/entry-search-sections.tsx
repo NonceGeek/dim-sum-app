@@ -531,6 +531,12 @@ function ShareOpenReporter({ entryId, shareId }: { entryId: string; shareId: str
   return null;
 }
 
+/** The element's painted background color, falling back when it is transparent. */
+function renderedBackground(element: HTMLElement, fallback: string) {
+  const color = getComputedStyle(element).backgroundColor;
+  return !color || color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color) ? fallback : color;
+}
+
 /** The share card's miniprogram code; shared by the prefetch and the card itself (#591). */
 function shareCardMpCodeUrl(entryId: string, shareId: string) {
   return mpCodeImageUrl({
@@ -579,7 +585,8 @@ function SharePreview({
   onOpenChange: (open: boolean) => void;
   shareId: string | null;
 }) {
-  const { theme } = useTheme();
+  // resolvedTheme: with the default "system" theme, `theme` is "system", not "dark".
+  const { resolvedTheme } = useTheme();
   const previewRef = useRef<HTMLDivElement>(null);
   // The download waits for the code so the image never captures the placeholder.
   const [mpCodeStatus, setMpCodeStatus] = useState<MpCodeStatus>("loading");
@@ -601,7 +608,8 @@ function SharePreview({
       const dataUrl = await domtoimage.toPng(previewRef.current, {
         quality: 1,
         cacheBust: true,
-        bgcolor: theme === "dark" ? "#020817" : "#ffffff",
+        // bgcolor overrides the card's own background, so use what is actually rendered.
+        bgcolor: renderedBackground(previewRef.current, resolvedTheme === "dark" ? "#020817" : "#ffffff"),
         width: previewRef.current.offsetWidth * 2,
         height: previewRef.current.offsetHeight * 2,
         style: {
@@ -811,7 +819,7 @@ function SharePreview({
               asChild
             >
               <a
-                href={entry.share.cardUrl + `&mode=${theme === "dark" ? "dark" : "light"}`}
+                href={entry.share.cardUrl + `&mode=${resolvedTheme === "dark" ? "dark" : "light"}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() =>
