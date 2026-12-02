@@ -1042,6 +1042,7 @@
     "downloadImageFailed": "Failed to generate image",
     "copyLink": "Copy link",
     "openCard": "Post to community",
+    "mpCodeCaption": "Scan with WeChat to open in the 粤语随手查 miniprogram",
     "edit": "Edit",
     "editing": "Loading...",
     "editLoadFailed": "Failed to load editing content",
@@ -1079,6 +1080,7 @@
     "other": "Other"
   },
   "EntryDetail": {
+    "mpCodeCaption": "Scan with WeChat to open in the 粤语随手查 miniprogram",
     "notFoundTitle": "Entry not found",
     "metadataSuffix": "DimSum Cantonese Entry",
     "metadataDescription": "A Cantonese corpus entry from DimSum AI Labs",

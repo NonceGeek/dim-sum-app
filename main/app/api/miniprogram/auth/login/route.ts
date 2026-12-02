@@ -7,6 +7,11 @@ import { getUserCorpusList } from "@/lib/permission";
 import { AliyunSmsService } from "@/lib/services/aliyun-sms";
 import { buildQuestionnaireStatus } from "@/lib/services/questionnaire-status";
 import { prisma } from "@/lib/prisma";
+import {
+  getMiniprogramConfig,
+  isMiniprogramApp,
+  MiniprogramApp,
+} from "@/lib/wechat/miniprogram-apps";
 
 interface WeChatAuthResponse {
   openid: string;
@@ -14,13 +19,6 @@ interface WeChatAuthResponse {
   unionid?: string;
   errcode?: number;
   errmsg?: string;
-}
-
-enum MiniprogramApp {
-  ReviewApp = "review-app",
-  SearchApp = "search-app",
-  YueCubeGame = "yue-cube-game",
-  CorpusCollectionApp = "corpus-collection-app",
 }
 
 const DEFAULT_MINIPROGRAM_APP = MiniprogramApp.ReviewApp;
@@ -37,39 +35,6 @@ const miniprogramUserSelect = {
     select: { completed_at: true },
   },
 } as const;
-
-const MINIPROGRAM_CONFIGS: Record<
-  MiniprogramApp,
-  { appId: string | undefined; appSecret: string | undefined }
-> = {
-  [MiniprogramApp.SearchApp]: {
-    appId: process.env.WECHAT_MINIPROGRAM_SEARCH_APPID,
-    appSecret: process.env.WECHAT_MINIPROGRAM_SEARCH_SECRET,
-  },
-  [MiniprogramApp.ReviewApp]: {
-    appId: process.env.WECHAT_MINIPROGRAM_APPID,
-    appSecret: process.env.WECHAT_MINIPROGRAM_SECRET,
-  },
-  [MiniprogramApp.YueCubeGame]: {
-    appId: process.env.WECHAT_MINIPROGRAM_YUE_CUBE_GAME_APPID,
-    appSecret: process.env.WECHAT_MINIPROGRAM_YUE_CUBE_GAME_SECRET,
-  },
-  [MiniprogramApp.CorpusCollectionApp]: {
-    appId: process.env.WECHAT_MINIPROGRAM_CORPUS_COLLECTION_APPID,
-    appSecret: process.env.WECHAT_MINIPROGRAM_CORPUS_COLLECTION_SECRET,
-  },
-};
-
-function isMiniprogramApp(value: unknown): value is MiniprogramApp {
-  return (
-    typeof value === "string" &&
-    Object.values(MiniprogramApp).includes(value as MiniprogramApp)
-  );
-}
-
-function getMiniprogramConfig(miniprogramApp: MiniprogramApp) {
-  return MINIPROGRAM_CONFIGS[miniprogramApp];
-}
 
 /**
  * Miniprogram login endpoint
