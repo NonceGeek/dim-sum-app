@@ -111,7 +111,8 @@ test("analytics catalog accepts mp_code_render / mp_code_open and the server eve
   assert.equal(parseClientEvent("mp_code_open", { ...open, code: "c=AbCdEfGh12" }), null);
   assert.equal(parseClientEvent("mp_code_open", { ...open, wxScene: undefined }), null);
   assert.ok(SERVER_EVENT_NAMES.includes("mp_code_resolve"));
-  assert.deepEqual([...MP_CODE_SOURCES], ["web_share_card", "web_entry_detail"]);
+  assert.deepEqual([...MP_CODE_SOURCES], ["web_share_card", "web_entry_detail", "card_app"]);
+  assert.deepEqual(parseClientEvent("mp_code_render", { ...render, source: "card_app" }), { ...render, source: "card_app" });
 });
 
 function loadRoute(path: string, dependencies: Record<string, unknown>) {
@@ -144,7 +145,7 @@ function loadCodeRoute(options: { valid?: () => Promise<boolean>; generate?: (ap
   });
   const get = (query: Record<string, string>, ip = "ip") =>
     route.GET(new NextRequest(`https://example.com/api/public/mp-code?${new URLSearchParams(query)}`, { headers: { "x-forwarded-for": ip } }));
-  return { get, created, generated };
+  return { get, created, generated, route };
 }
 
 const okQuery = { target: "search-app.entry-detail", entryId, source: "web_entry_detail" };
@@ -163,6 +164,7 @@ test("mp-code route validates input before touching the database or WeChat", asy
     assert.equal(response.headers.get("Cache-Control"), "no-store");
   }
   assert.equal(created.length + generated.length, 0);
+  assert.equal((await get({ ...okQuery, source: "nope" })).headers.get("Access-Control-Allow-Origin"), "*");
   const missing = loadCodeRoute({ valid: async () => false });
   assert.equal((await missing.get(okQuery)).status, 404);
   assert.equal(missing.created.length, 0);
@@ -183,6 +185,19 @@ test("mp-code route returns a cacheable PNG for untracked codes and a private on
   assert.equal(created[1].shareId, sid);
 });
 
+test("mp-code route allows cross-origin reads for the card site", async () => {
+  const { get, created, route } = loadCodeRoute();
+  const response = await get({ ...okQuery, source: "card_app" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.match(response.headers.get("Cache-Control")!, /^public/);
+  assert.equal(created[0].source, "card_app");
+  const preflight = route.OPTIONS();
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.match(preflight.headers.get("Access-Control-Allow-Methods"), /GET/);
+});
+
 test("mp-code route drops sid past the per-IP limit and refuses floods", async () => {
   const { get, created } = loadCodeRoute();
   for (let i = 0; i < 30; i++) await get({ ...okQuery, sid }, "a");
@@ -196,6 +211,26 @@ test("mp-code route drops sid past the per-IP limit and refuses floods", async (
   let last;
   for (let i = 0; i < 100; i++) last = await get(okQuery, "a");
   assert.equal(last!.status, 429);
+});
+
+test("mp-code route prefetch keeps the share id and has its own limit", async () => {
+  const { get, created } = loadCodeRoute();
+  const prefetchQuery = { ...okQuery, source: "web_share_card", sid, prefetch: "1" };
+  for (const query of [{ ...okQuery, prefetch: "1" }, { ...prefetchQuery, prefetch: "true" }]) {
+    const response = await get(query);
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "INVALID_PREFETCH");
+  }
+  for (let i = 0; i < 40; i++) assert.equal((await get(prefetchQuery, "a")).status, 200);
+  assert.ok(created.every((input) => input.shareId === sid));
+  const skipped = await get(prefetchQuery, "a");
+  assert.equal(skipped.status, 429);
+  assert.equal((await skipped.json()).code, "PREFETCH_LIMITED");
+  assert.equal(created.length, 40);
+  // Prefetching did not use up the IP's tracked codes for real shares.
+  for (let i = 0; i < 30; i++) await get({ ...okQuery, source: "web_share_card", sid }, "a");
+  assert.equal(created.at(-1).shareId, sid);
+  assert.equal(created.length, 70);
 });
 
 test("mp-code route reports missing credentials and WeChat failures as JSON", async () => {

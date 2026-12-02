@@ -15,12 +15,32 @@ const WINDOW_MS = 10 * 60 * 1000;
 const TRACKED_PER_WINDOW = 30;
 /** All code requests; past this an IP is refused, protecting the WeChat call quota. */
 const REQUESTS_PER_WINDOW = 120;
+/**
+ * Share-card codes generated ahead of time when an exact result appears (`prefetch=1`).
+ * Counted apart from the limits above so heavy searching never uses up an IP's tracked
+ * codes for real shares; past this the page simply loads the code when the card opens.
+ */
+const PREFETCH_PER_WINDOW = 40;
 const trackedLimiter = createWindowLimiter({ limit: TRACKED_PER_WINDOW, windowMs: WINDOW_MS });
 const requestLimiter = createWindowLimiter({ limit: REQUESTS_PER_WINDOW, windowMs: WINDOW_MS });
+const prefetchLimiter = createWindowLimiter({ limit: PREFETCH_PER_WINDOW, windowMs: WINDOW_MS });
 
-const NO_STORE = { "Cache-Control": "no-store" };
+/**
+ * The image is public and takes no credentials, so any origin may read it. Sub-apps on
+ * other domains (e.g. the card site) draw it into exported images (html-to-image, canvas),
+ * which needs CORS; errors carry it too so they can read the JSON code.
+ */
+const CORS = { "Access-Control-Allow-Origin": "*" };
+const NO_STORE = { ...CORS, "Cache-Control": "no-store" };
 function fail(status: number, code: string, error: string) {
   return NextResponse.json({ error, code }, { status, headers: NO_STORE });
+}
+
+export function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: { ...CORS, "Access-Control-Allow-Methods": "GET, OPTIONS", "Access-Control-Max-Age": "86400" },
+  });
 }
 
 /** release by default; preview deployments may set WECHAT_MP_CODE_ENV_VERSION=trial. */
@@ -31,7 +51,7 @@ function codeEnvironment(): WxaCodeEnvironment {
 
 /**
  * Public miniprogram code (#591).
- * GET /api/public/mp-code?target=<id>&<target params>&source=<source>[&sid=<uuid>]
+ * GET /api/public/mp-code?target=<id>&<target params>&source=<source>[&sid=<uuid>[&prefetch=1]]
  * Returns the PNG; failures return JSON `{ error, code }` and the page hides the code.
  */
 export async function GET(req: NextRequest) {
@@ -45,10 +65,19 @@ export async function GET(req: NextRequest) {
   if (!MP_CODE_SOURCES.includes(source as MpCodeSource)) return fail(400, "INVALID_SOURCE", "Invalid source");
   const sid = search.get("sid");
   if (sid !== null && !UUID.test(sid)) return fail(400, "INVALID_SID", "Invalid sid");
+  const prefetch = search.get("prefetch");
+  if (prefetch !== null && (prefetch !== "1" || !sid)) return fail(400, "INVALID_PREFETCH", "prefetch=1 requires sid");
 
   const ip = clientIpHash(req);
-  if (!requestLimiter.hit(ip)) return fail(429, "RATE_LIMITED", "Too many requests");
-  const shareId = sid && trackedLimiter.hit(ip) ? sid.toLowerCase() : null;
+  let shareId: string | null;
+  if (prefetch) {
+    // Never degraded to an untracked code: the page would show it on the share card.
+    if (!prefetchLimiter.hit(ip)) return fail(429, "PREFETCH_LIMITED", "Prefetch skipped");
+    shareId = sid!.toLowerCase();
+  } else {
+    if (!requestLimiter.hit(ip)) return fail(429, "RATE_LIMITED", "Too many requests");
+    shareId = sid && trackedLimiter.hit(ip) ? sid.toLowerCase() : null;
+  }
 
   try {
     if (!(await target.validate(params))) return fail(404, "NOT_FOUND", "Target not found");
@@ -69,6 +98,7 @@ export async function GET(req: NextRequest) {
 
   return new NextResponse(new Uint8Array(image.bytes), {
     headers: {
+      ...CORS,
       "Content-Type": image.contentType,
       // A tracked code is per share; an untracked one is the same for everyone. A request
       // that asked for a share id but was rate limited must not be cached under that URL.
