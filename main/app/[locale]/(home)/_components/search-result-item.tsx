@@ -435,7 +435,7 @@ export default function SearchResultItem({
   setUpdateDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
   keyword?: string;
 }) {
-  const { theme } = useTheme();
+  const { resolvedTheme } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const { user } = useAuthStore();
   const canEdit = useCanEdit(result, user);
@@ -501,7 +501,7 @@ export default function SearchResultItem({
             </Button>
             <Button variant="ghost" size="sm" asChild>
               <a
-                href={`https://card.app.aidimsum.com/?uuid=${result.unique_id}&mode=${theme === "dark" ? "dark" : "light"}`}
+                href={`https://card.app.aidimsum.com/?uuid=${result.unique_id}&mode=${resolvedTheme === "dark" ? "dark" : "light"}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={tc("share")}

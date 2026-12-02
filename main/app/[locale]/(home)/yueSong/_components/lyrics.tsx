@@ -33,7 +33,7 @@ export default function Lyrics({
   progress,
   handleSeekEnd,
 }: ILyricsProps) {
-  const { theme } = useTheme();
+  const { resolvedTheme } = useTheme();
   const { lyric_full, duration } = lyric;
 
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -144,7 +144,7 @@ export default function Lyrics({
       data.note.context.author,
     )}&lyric=${encodeURIComponent(line.data)}&pron=${encodeURIComponent(
       line.pron,
-    )}&contri=${data.note.contributor}&mode=${theme === "dark" ? "dark" : "light"}`;
+    )}&contri=${data.note.contributor}&mode=${resolvedTheme === "dark" ? "dark" : "light"}`;
 
     // setDebugMsg("shareUrl created");
 
