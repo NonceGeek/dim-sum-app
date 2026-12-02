@@ -122,3 +122,19 @@ test("legacy clients remain accepted; partial enhanced groups and invalid IDs ar
   assert.equal(parseClientEvent("share_card_open", { ...base, shareId: "invalid" }), null);
   assert.deepEqual(parseClientEvent("share_link_open", { entryId: "e1", landingVisitId: uuid, sourceChannel: "shared_link" }), { entryId: "e1", landingVisitId: uuid, sourceChannel: "shared_link" });
 });
+
+test("#590 assistant_entry_click records the miniprogram entry", () => {
+  assert.deepEqual(parseClientEvent("assistant_entry_click", { source: "tab" }), { source: "tab" });
+  const daily = { source: "daily_entry", entryId: "e1" };
+  assert.deepEqual(parseClientEvent("assistant_entry_click", daily), daily);
+  assert.deepEqual(
+    parseClientEvent("assistant_entry_click", { source: "search_result", query: " 冇问题 " }),
+    { source: "search_result", query: "冇问题" },
+  );
+  assert.equal(parseClientEvent("assistant_entry_click", { source: "share" }), null);
+  assert.equal(parseClientEvent("assistant_entry_click", {}), null);
+  const row = toRow("assistant_entry_click", { source: "daily_entry", entryId: "e1", app: "search-app" }, { source: "miniprogram" });
+  assert.equal(row.entry_id, "e1");
+  assert.equal(row.source, "miniprogram");
+  assert.deepEqual(row.properties, { source: "daily_entry", app: "search-app" });
+});

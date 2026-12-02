@@ -1402,6 +1402,10 @@ model assistant_conversations {
   created_at DateTime             @default(now()) @db.Timestamptz(6)
   updated_at DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   deleted_at DateTime?            @db.Timestamptz(6)
+  /// 发起会话的端：web | search-app（#590）
+  client     String               @default("web")
+  /// 小程序首条消息的入口：tab | daily_entry | search_result；Web 为空
+  source     String?
   user       User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
   messages   assistant_messages[]
 

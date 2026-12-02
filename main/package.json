@@ -24,7 +24,7 @@
     "test:analytics": "node --import tsx --test lib/analytics/*.test.ts",
     "test:collection-category": "node --import tsx --test lib/corpus-collection-category.test.ts",
     "test:search-embedding": "node --import tsx --test lib/search/query-embedding.test.ts",
-    "test:assistant": "node --import tsx --test lib/assistant/assistant.test.ts",
+    "test:assistant": "node --import tsx --test lib/assistant/assistant.test.ts lib/assistant/request.test.ts lib/assistant/miniprogram-routes.test.ts",
     "db:public-search:check": "node --import tsx scripts/public-corpus/publish-rpc.ts",
     "db:public-search:publish": "node --import tsx scripts/public-corpus/publish-rpc.ts --apply",
     "test:public-corpus:live": "node --import tsx scripts/public-corpus/verify-rpc-live.ts",

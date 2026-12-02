@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ASSISTANT_SOURCES } from "@/lib/assistant/request";
 
 /**
  * First-party analytics event catalog (#396). Shared by the browser tracker, the
@@ -164,6 +165,12 @@ export const CLIENT_EVENT_SCHEMAS = {
     entryId: id.optional(),
     shareId: uuid.optional(),
     channel: z.enum(MP_SHARE_CHANNELS),
+  }),
+  // Search miniprogram entry into 粤AI (#590): bottom tab, daily entry, or search results.
+  assistant_entry_click: z.object({
+    source: z.enum(ASSISTANT_SOURCES),
+    entryId: id.optional(),
+    query: query.optional(),
   }),
 } as const;
 
