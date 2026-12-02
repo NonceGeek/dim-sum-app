@@ -65,6 +65,8 @@ test("context notes describe the entry and keyword for the model", () => {
   const daily = buildContextNote({ source: "daily_entry", entryId }, entry);
   assert.ok(daily?.includes("「每日一句」"));
   assert.ok(daily?.includes('"corpusId":42'));
+  // 入口语料已检索：本轮直接展示，不再调用检索工具
+  assert.ok(daily?.includes("本轮不要调用 search_corpus"));
   const search = buildContextNote({ source: "search_result", query: "食饭" }, null);
   assert.ok(search?.includes("「食饭」"));
   assert.ok(search?.includes("搜索结果页"));

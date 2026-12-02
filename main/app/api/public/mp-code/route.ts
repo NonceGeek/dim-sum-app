@@ -25,9 +25,22 @@ const trackedLimiter = createWindowLimiter({ limit: TRACKED_PER_WINDOW, windowMs
 const requestLimiter = createWindowLimiter({ limit: REQUESTS_PER_WINDOW, windowMs: WINDOW_MS });
 const prefetchLimiter = createWindowLimiter({ limit: PREFETCH_PER_WINDOW, windowMs: WINDOW_MS });
 
-const NO_STORE = { "Cache-Control": "no-store" };
+/**
+ * The image is public and takes no credentials, so any origin may read it. Sub-apps on
+ * other domains (e.g. the card site) draw it into exported images (html-to-image, canvas),
+ * which needs CORS; errors carry it too so they can read the JSON code.
+ */
+const CORS = { "Access-Control-Allow-Origin": "*" };
+const NO_STORE = { ...CORS, "Cache-Control": "no-store" };
 function fail(status: number, code: string, error: string) {
   return NextResponse.json({ error, code }, { status, headers: NO_STORE });
+}
+
+export function OPTIONS() {
+  return new NextResponse(null, {
+    status: 204,
+    headers: { ...CORS, "Access-Control-Allow-Methods": "GET, OPTIONS", "Access-Control-Max-Age": "86400" },
+  });
 }
 
 /** release by default; preview deployments may set WECHAT_MP_CODE_ENV_VERSION=trial. */
@@ -85,6 +98,7 @@ export async function GET(req: NextRequest) {
 
   return new NextResponse(new Uint8Array(image.bytes), {
     headers: {
+      ...CORS,
       "Content-Type": image.contentType,
       // A tracked code is per share; an untracked one is the same for everyone. A request
       // that asked for a share id but was rate limited must not be cached under that URL.

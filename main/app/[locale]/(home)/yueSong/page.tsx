@@ -36,7 +36,7 @@ import { toast } from "sonner";
 import { useTheme } from "next-themes";
 
 function YueSong() {
-  const { theme } = useTheme();
+  const { resolvedTheme } = useTheme();
   const searchParams = useSearchParams();
   const uuid = searchParams.get("id");
   const router = useRouter();
@@ -360,7 +360,7 @@ function YueSong() {
                     />
                   )}
                   <a
-                    href={`https://card.app.aidimsum.com//?uuid=${uuid}&mode=${theme === "dark" ? "dark" : "light"}`}
+                    href={`https://card.app.aidimsum.com//?uuid=${uuid}&mode=${resolvedTheme === "dark" ? "dark" : "light"}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e: any) => {

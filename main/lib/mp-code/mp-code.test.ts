@@ -111,7 +111,8 @@ test("analytics catalog accepts mp_code_render / mp_code_open and the server eve
   assert.equal(parseClientEvent("mp_code_open", { ...open, code: "c=AbCdEfGh12" }), null);
   assert.equal(parseClientEvent("mp_code_open", { ...open, wxScene: undefined }), null);
   assert.ok(SERVER_EVENT_NAMES.includes("mp_code_resolve"));
-  assert.deepEqual([...MP_CODE_SOURCES], ["web_share_card", "web_entry_detail"]);
+  assert.deepEqual([...MP_CODE_SOURCES], ["web_share_card", "web_entry_detail", "card_app"]);
+  assert.deepEqual(parseClientEvent("mp_code_render", { ...render, source: "card_app" }), { ...render, source: "card_app" });
 });
 
 function loadRoute(path: string, dependencies: Record<string, unknown>) {
@@ -144,7 +145,7 @@ function loadCodeRoute(options: { valid?: () => Promise<boolean>; generate?: (ap
   });
   const get = (query: Record<string, string>, ip = "ip") =>
     route.GET(new NextRequest(`https://example.com/api/public/mp-code?${new URLSearchParams(query)}`, { headers: { "x-forwarded-for": ip } }));
-  return { get, created, generated };
+  return { get, created, generated, route };
 }
 
 const okQuery = { target: "search-app.entry-detail", entryId, source: "web_entry_detail" };
@@ -163,6 +164,7 @@ test("mp-code route validates input before touching the database or WeChat", asy
     assert.equal(response.headers.get("Cache-Control"), "no-store");
   }
   assert.equal(created.length + generated.length, 0);
+  assert.equal((await get({ ...okQuery, source: "nope" })).headers.get("Access-Control-Allow-Origin"), "*");
   const missing = loadCodeRoute({ valid: async () => false });
   assert.equal((await missing.get(okQuery)).status, 404);
   assert.equal(missing.created.length, 0);
@@ -181,6 +183,19 @@ test("mp-code route returns a cacheable PNG for untracked codes and a private on
   response = await get({ ...okQuery, source: "web_share_card", sid: sid.toUpperCase() });
   assert.match(response.headers.get("Cache-Control")!, /^private/);
   assert.equal(created[1].shareId, sid);
+});
+
+test("mp-code route allows cross-origin reads for the card site", async () => {
+  const { get, created, route } = loadCodeRoute();
+  const response = await get({ ...okQuery, source: "card_app" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.match(response.headers.get("Cache-Control")!, /^public/);
+  assert.equal(created[0].source, "card_app");
+  const preflight = route.OPTIONS();
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.match(preflight.headers.get("Access-Control-Allow-Methods"), /GET/);
 });
 
 test("mp-code route drops sid past the per-IP limit and refuses floods", async () => {
