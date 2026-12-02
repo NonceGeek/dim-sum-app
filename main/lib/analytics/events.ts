@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { ASSISTANT_SOURCES } from "@/lib/assistant/request";
+import { MP_CODE_PATTERN, MP_CODE_SOURCES, MP_CODE_TARGET_IDS } from "../mp-code/constants";
 
 /**
  * First-party analytics event catalog (#396). Shared by the browser tracker, the
@@ -165,6 +167,29 @@ export const CLIENT_EVENT_SCHEMAS = {
     shareId: uuid.optional(),
     channel: z.enum(MP_SHARE_CHANNELS),
   }),
+  // Search miniprogram entry into 粤AI (#590): bottom tab, daily entry, or search results.
+  assistant_entry_click: z.object({
+    source: z.enum(ASSISTANT_SOURCES),
+    entryId: id.optional(),
+    query: query.optional(),
+  }),
+  // Web: the miniprogram code image loaded (or failed and was hidden) (#591).
+  mp_code_render: z.object({
+    target: z.enum(MP_CODE_TARGET_IDS),
+    entryId: id.optional(),
+    shareId: uuid.optional(),
+    source: z.enum(MP_CODE_SOURCES),
+    success: z.boolean(),
+  }),
+  // Miniprogram: the landing page content loaded after scanning a code (#591).
+  // wxScene is the launch scene (1047 scan, 1048 long-press, 1049 album).
+  mp_code_open: z.object({
+    target: z.enum(MP_CODE_TARGET_IDS),
+    entryId: id.optional(),
+    shareId: uuid.optional(),
+    code: z.string().regex(MP_CODE_PATTERN),
+    wxScene: z.number().int().min(0).max(100000),
+  }),
 } as const;
 
 export type ClientEventName = keyof typeof CLIENT_EVENT_SCHEMAS;
@@ -172,8 +197,9 @@ export type ClientEventProps<N extends ClientEventName> = z.infer<
   (typeof CLIENT_EVENT_SCHEMAS)[N]
 >;
 
-export const SERVER_EVENT_NAMES = ["search_request"] as const;
-export type AnalyticsEventName = ClientEventName | (typeof SERVER_EVENT_NAMES)[number];
+export const SERVER_EVENT_NAMES = ["search_request", "mp_code_resolve"] as const;
+export type ServerEventName = (typeof SERVER_EVENT_NAMES)[number];
+export type AnalyticsEventName = ClientEventName | ServerEventName;
 
 /** Query params appended to copied share links so landings can be attributed (#508). */
 export const SHARE_ATTRIBUTION_PARAM = "from";

@@ -1043,6 +1043,7 @@
     "downloadImageFailed": "图片生成失败",
     "copyLink": "复制链接",
     "openCard": "发布到社群",
+    "mpCodeCaption": "微信扫码，在「粤语随手查」小程序打开",
     "edit": "编辑",
     "editing": "加载中...",
     "editLoadFailed": "加载编辑内容失败",
@@ -1080,6 +1081,7 @@
     "other": "其他"
   },
   "EntryDetail": {
+    "mpCodeCaption": "微信扫码，在「粤语随手查」小程序打开",
     "notFoundTitle": "词条不存在",
     "metadataSuffix": "DimSum 粤语词条",
     "metadataDescription": "DimSum AI Labs 粤语语料库词条",

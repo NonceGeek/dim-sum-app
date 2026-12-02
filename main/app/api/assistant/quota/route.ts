@@ -1,13 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { requireAuth } from "@/lib/auth";
-import { getQuota } from "@/lib/assistant/quota";
+import { handleQuota } from "@/lib/assistant/handlers";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  return requireAuth(req, async (_req, userId) =>
-    NextResponse.json(await getQuota(userId), {
-      headers: { "Cache-Control": "no-store" },
-    }),
-  );
+  return requireAuth(req, (_req, userId) => handleQuota(userId));
 }

@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { normalizeQuery } from "./events";
+import { normalizeQuery, type ServerEventName } from "./events";
 
 type Row = Prisma.analytics_eventsCreateManyInput;
 
@@ -33,7 +33,7 @@ export function toRow(
 
 /** Server-side events never block or fail the request that produced them. */
 export async function recordServerEvent(
-  name: "search_request",
+  name: ServerEventName,
   props: Record<string, unknown>,
 ) {
   try {

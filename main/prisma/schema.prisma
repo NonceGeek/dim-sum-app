@@ -177,7 +177,6 @@ model cantonese_corpus_all {
   corpus_category               corpus_category?
   embedding_neighbors_as_source corpus_embedding_neighbors[] @relation("corpus_embedding_neighbor_source")
   embedding_neighbors_as_target corpus_embedding_neighbors[] @relation("corpus_embedding_neighbor_target")
-  corpus_field_embeddings        corpus_field_embeddings[]
   corpus_tags                   corpus_tags[]
   corpus_taxonomy_changes       corpus_taxonomy_changes[]
   corpus_zyzdv2                 corpus_zyzdv2[]
@@ -1069,7 +1068,6 @@ model corpus_field_embeddings {
   content_ref String
   embedding   Unsupported("vector")
   updated_at  DateTime              @default(now()) @db.Timestamptz(6)
-  corpus      cantonese_corpus_all  @relation(fields: [corpus_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([corpus_id], map: "corpus_field_emb_entry_idx")
 }
@@ -1402,6 +1400,10 @@ model assistant_conversations {
   created_at DateTime             @default(now()) @db.Timestamptz(6)
   updated_at DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
   deleted_at DateTime?            @db.Timestamptz(6)
+  /// 发起会话的端：web | search-app（#590）
+  client     String               @default("web")
+  /// 小程序首条消息的入口：tab | daily_entry | search_result；Web 为空
+  source     String?
   user       User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
   messages   assistant_messages[]
 
@@ -1968,4 +1970,19 @@ model app_store_audit_logs {
   revision Int
   created_at DateTime @default(now()) @db.Timestamptz(6)
   @@index([app_id, created_at])
+}
+
+/// 公共小程序码短码（#591）：scene 只放 `c=<code>`，扫码后由 /api/public/mp-code/scene 解析出目标与参数。
+/// dedupe_key = sha256(target, 规范化 params, share_id, source)：同一组合重复请求复用同一短码（share_id 可为空，故不直接用多列唯一约束）。
+model mp_codes {
+  code       String   @id @db.VarChar(16)
+  target     String
+  params     Json
+  share_id   String?  @db.Uuid
+  source     String
+  dedupe_key String   @unique @db.VarChar(64)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([share_id])
+  @@index([target, created_at])
 }

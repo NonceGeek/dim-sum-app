@@ -16,6 +16,9 @@ export async function GET(req: NextRequest) {
     const result = await handleEntrySearch(new NextRequest(url), { app: "search-app", requestId: input.requestId });
     if (!result.ok) throw new SearchError(result.status === 400 ? 400 : 503,
       result.status === 400 ? "INVALID_SEARCH_REQUEST" : "SERVICE_UNAVAILABLE", "查询暂不可用，请稍后重试");
-    return NextResponse.json(toPublicSearch(await result.json() as EntrySearchResponse, input.requestId), { headers });
+    const responseHeaders = new Headers(headers);
+    const timing = result.headers.get("Server-Timing");
+    if (timing) responseHeaders.set("Server-Timing", timing);
+    return NextResponse.json(toPublicSearch(await result.json() as EntrySearchResponse, input.requestId), { headers: responseHeaders });
   } catch (error) { return failure(error); }
 }

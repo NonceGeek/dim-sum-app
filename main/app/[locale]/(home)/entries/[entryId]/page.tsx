@@ -25,6 +25,7 @@ import {
 import { ShareCardLink, ShareLinkOpenTracker } from "./entry-analytics";
 import { AudioCard } from "@/components/media/audio-card";
 import { ImageCard } from "@/components/media/image-card";
+import { MiniprogramCode } from "@/components/mp-code/miniprogram-code";
 
 type EntryPageProps = {
   params: Promise<{
@@ -305,6 +306,16 @@ export default async function EntryPage({ params, searchParams }: EntryPageProps
               </div>
             )}
           </dl>
+          {/* Untracked (no sid), so the same cacheable code serves every visitor (#591). */}
+          <MiniprogramCode
+            target="search-app.entry-detail"
+            params={{ entryId: entry.entryId }}
+            entryId={entry.entryId}
+            source="web_entry_detail"
+            caption={t("mpCodeCaption")}
+            className="mt-6 border-t border-border/80 pt-5"
+            imageClassName="w-32"
+          />
         </aside>
       </article>
     </main>

@@ -23,7 +23,13 @@ type SemanticReason =
 export async function handleEntrySearch(req: NextRequest, analytics: { app?: "search-app"; requestId?: string; recordWebSearch?: boolean } = {}) {
   const startedAt = performance.now();
   const deadline = Date.now() + SEARCH_RESPONSE_BUDGET_MS;
-  return publicApi(req, async () => {
+  const timings: string[] = [];
+  const timed = async <T>(stage: string, work: () => Promise<T>): Promise<T> => {
+    const start = performance.now();
+    try { return await work(); }
+    finally { timings.push(`${stage};dur=${(performance.now() - start).toFixed(1)}`); }
+  };
+  const result = await publicApi(req, async () => {
     const { searchParams } = new URL(req.url);
     const query = (searchParams.get("q") ?? "").trim();
     const datasets = parseDatasets(searchParams.get("dataset"));
@@ -123,7 +129,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
 
     const loadEmbedding = async (): Promise<string | null> => {
       try {
-        return await withinSearchDeadline(deadline, () => getQueryEmbeddingText(query));
+        return await timed("embedding", () => withinSearchDeadline(deadline, () => getQueryEmbeddingText(query)));
       } catch (error) {
         logFailure("embedding; using fallback", error);
         return null;
@@ -143,7 +149,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
           (row) => semanticPart === "all" || row.section === semanticPart,
         );
       const fetchFallback = async () => {
-        const fallbackRows = await fetchAggregatedSearchRows({
+        const fallbackRows = await timed("fallback_sql", () => fetchAggregatedSearchRows({
           query,
           primaryCorpusId: seedCorpusId,
           similarOffset,
@@ -152,7 +158,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
           mediaType,
           suggestionMix,
           deadline,
-        });
+        }));
         return {
           rows: filterRows(
             fallbackRows.filter((row) => row.section !== "primary"),
@@ -166,7 +172,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
 
       if (queryEmbeddingText) {
         try {
-          const rows = await fetchSemanticSearchRows({
+          const rows = await timed("semantic_sql", () => fetchSemanticSearchRows({
             query,
             queryEmbeddingText,
             primaryCorpusId: seedCorpusId,
@@ -177,7 +183,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
             mediaType,
             suggestionMix,
             deadline,
-          });
+          }));
 
           return {
             rows: filterRows(rows),
@@ -216,11 +222,11 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
 
     if (section === "primary") {
       try {
-        const primaryRows = await fetchPrimarySearchRows(
+        const primaryRows = await timed("primary", () => fetchPrimarySearchRows(
           query,
           datasets,
           contentAttribute,
-        );
+        ));
         const response = buildResponse({
           query,
           primaryRows,
@@ -265,7 +271,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
     const embeddingRequest = loadEmbedding();
     let primaryRows: AggregatedSearchRow[];
     try {
-      primaryRows = await fetchPrimarySearchRows(query, datasets, contentAttribute);
+      primaryRows = await timed("primary", () => fetchPrimarySearchRows(query, datasets, contentAttribute));
     } catch (error) {
       logSearch(null, { error: "primary_failed" });
       logFailure("primary", error);
@@ -294,4 +300,7 @@ export async function handleEntrySearch(req: NextRequest, analytics: { app?: "se
       },
     );
   });
+  timings.push(`total;dur=${(performance.now() - startedAt).toFixed(1)}`);
+  result.headers.set("Server-Timing", timings.join(", "));
+  return result;
 }
