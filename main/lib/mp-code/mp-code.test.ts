@@ -198,6 +198,26 @@ test("mp-code route drops sid past the per-IP limit and refuses floods", async (
   assert.equal(last!.status, 429);
 });
 
+test("mp-code route prefetch keeps the share id and has its own limit", async () => {
+  const { get, created } = loadCodeRoute();
+  const prefetchQuery = { ...okQuery, source: "web_share_card", sid, prefetch: "1" };
+  for (const query of [{ ...okQuery, prefetch: "1" }, { ...prefetchQuery, prefetch: "true" }]) {
+    const response = await get(query);
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "INVALID_PREFETCH");
+  }
+  for (let i = 0; i < 40; i++) assert.equal((await get(prefetchQuery, "a")).status, 200);
+  assert.ok(created.every((input) => input.shareId === sid));
+  const skipped = await get(prefetchQuery, "a");
+  assert.equal(skipped.status, 429);
+  assert.equal((await skipped.json()).code, "PREFETCH_LIMITED");
+  assert.equal(created.length, 40);
+  // Prefetching did not use up the IP's tracked codes for real shares.
+  for (let i = 0; i < 30; i++) await get({ ...okQuery, source: "web_share_card", sid }, "a");
+  assert.equal(created.at(-1).shareId, sid);
+  assert.equal(created.length, 70);
+});
+
 test("mp-code route reports missing credentials and WeChat failures as JSON", async () => {
   let response = await loadCodeRoute({ generate: async () => { throw new WxaCodeError("no creds", "NOT_CONFIGURED"); } }).get(okQuery);
   assert.equal(response.status, 503);

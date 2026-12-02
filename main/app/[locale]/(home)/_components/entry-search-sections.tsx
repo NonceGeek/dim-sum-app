@@ -52,7 +52,7 @@ import { useTheme } from "next-themes";
 import domtoimage from "dom-to-image";
 import { cn } from "@/lib/utils";
 import { MiniprogramCode, type MpCodeStatus } from "@/components/mp-code/miniprogram-code";
-import { prefetchMpCode } from "@/lib/mp-code/client";
+import { prefetchMpCode, pregenerateMpCode } from "@/lib/mp-code/client";
 import { mpCodeImageUrl } from "@/lib/mp-code/constants";
 
 type EntrySearchSectionsProps = {
@@ -530,6 +530,9 @@ function ShareOpenReporter({ entryId, shareId }: { entryId: string; shareId: str
   }, [entryId, shareId]);
   return null;
 }
+
+/** Pause after an exact result appears before generating its share-card code. */
+const SHARE_CODE_PREGENERATE_DELAY_MS = 1000;
 
 /** The share card's miniprogram code; shared by the prefetch and the card itself (#591). */
 function shareCardMpCodeUrl(entryId: string, shareId: string) {
@@ -1311,15 +1314,40 @@ export function EntrySearchSections({
   const { user } = useAuthStore();
   const [shareEntry, setShareEntry] = useState<EntryIdentity | null>(null);
   const [shareId, setShareId] = useState<string | null>(null);
-  // share_id reserved on hover/focus so the code can load before the click (#591).
+  // share_id reserved ahead of the click (exact result shown, or hover/focus) so the
+  // card opens with its code loaded (#591); released once a card opens.
   const preparedShare = useRef<{ entryId: string; shareId: string } | null>(null);
-  const prepareShare = useCallback((entry: EntryIdentity) => {
-    if (preparedShare.current?.entryId !== entry.entryId) {
-      preparedShare.current = { entryId: entry.entryId, shareId: newAnalyticsId() };
+  const reserveShare = useCallback((entryId: string) => {
+    if (preparedShare.current?.entryId !== entryId) {
+      preparedShare.current = { entryId, shareId: newAnalyticsId() };
     }
-    prefetchMpCode(shareCardMpCodeUrl(entry.entryId, preparedShare.current.shareId));
     return preparedShare.current.shareId;
   }, []);
+  const prepareShare = useCallback((entry: EntryIdentity) => {
+    const reserved = reserveShare(entry.entryId);
+    prefetchMpCode(shareCardMpCodeUrl(entry.entryId, reserved));
+    return reserved;
+  }, [reserveShare]);
+  // Generate the exact result's share-card code ahead of time, so the card opens with it
+  // (#591). Waits for the results to settle and the browser to idle, so quickly changing
+  // the query does not mint a code per search; skipped in background tabs.
+  const pregenerateEntryId = isLoadingPrimary ? undefined : result.primary?.entryId;
+  useEffect(() => {
+    if (!pregenerateEntryId) return;
+    let idle: number | undefined;
+    const run = () => {
+      if (document.visibilityState !== "visible") return;
+      pregenerateMpCode(shareCardMpCodeUrl(pregenerateEntryId, reserveShare(pregenerateEntryId)));
+    };
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(run, { timeout: 2000 });
+      else run();
+    }, SHARE_CODE_PREGENERATE_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+  }, [pregenerateEntryId, reserveShare]);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [audioPlayback, setAudioPlayback] = useState<CardAudioPlayback>({
     entryId: null,

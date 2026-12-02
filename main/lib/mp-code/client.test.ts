@@ -1,10 +1,11 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { loadMpCode } from "./client";
+import { loadMpCode, pregenerateMpCode } from "./client";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  delete (globalThis as { window?: unknown }).window;
 });
 
 function stubFetch(responses: (() => Response)[]) {
@@ -44,4 +45,23 @@ test("does not cache failures, so the next opening retries", async () => {
 test("rejects a 200 response that is not an image", async () => {
   stubFetch([() => Response.json({ ok: true })]);
   await assert.rejects(loadMpCode("/api/public/mp-code?target=a&entryId=3&source=web_entry_detail"));
+});
+
+test("a pre-generation is shared with the card, marked for the server and retried normally on failure", async () => {
+  (globalThis as { window?: unknown }).window = globalThis;
+  const image = () => new Response(new Uint8Array([7]), { headers: { "content-type": "image/png" } });
+  const url = "/api/public/mp-code?target=a&entryId=4&source=web_share_card&sid=s4";
+  let calls = stubFetch([image]);
+  pregenerateMpCode(url);
+  pregenerateMpCode(url);
+  assert.equal(await loadMpCode(url), "data:image/png;base64,Bw==");
+  assert.deepEqual(calls, [`${url}&prefetch=1`]);
+
+  const skippedUrl = "/api/public/mp-code?target=a&entryId=5&source=web_share_card&sid=s5";
+  calls = stubFetch([() => Response.json({ code: "PREFETCH_LIMITED" }, { status: 429 }), image]);
+  pregenerateMpCode(skippedUrl);
+  const [first, second] = await Promise.all([loadMpCode(skippedUrl), loadMpCode(skippedUrl)]);
+  assert.equal(first, "data:image/png;base64,Bw==");
+  assert.equal(second, first);
+  assert.deepEqual(calls, [`${skippedUrl}&prefetch=1`, skippedUrl]);
 });
