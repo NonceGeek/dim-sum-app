@@ -2,9 +2,10 @@
  * 清理 corpus_field_embeddings 的孤儿向量
  * （corpus_id 在 cantonese_corpus_all 中已不存在的向量行）。
  *
- * 背景：schema.prisma 已为 corpus_field_embeddings 增加
- * cantonese_corpus_all(id) ON DELETE CASCADE 外键，之后删除词条会连带删除向量。
- * 历史遗留的孤儿向量会让 db:push 添加外键时违反约束，需要先清掉。
+ * 背景：corpus_field_embeddings 目前没有指向 cantonese_corpus_all(id) 的外键
+ * （线上库没有该约束，schema.prisma 也已与线上对齐，不再声明这条关系），
+ * 删除词条不会连带删除向量，会留下孤儿向量。可用本脚本定期清理；
+ * 若以后要加 ON DELETE CASCADE 外键，也必须先跑本脚本，否则加约束会失败。
  *
  * 使用方式（在 main 目录，连接来自当前环境配置）：
  *   pnpm tsx scripts/cleanup-orphan-embeddings.ts --dry-run   # 只统计，不删除
