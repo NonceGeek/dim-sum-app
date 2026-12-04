@@ -19,6 +19,18 @@ type ImageCardProps = {
   compact?: boolean;
 };
 
+function getPreviewUrl(url: string) {
+  // Public corpus originals are served by OSS, which can render TIFF as JPEG.
+  if (url.startsWith("https://ycwb-data-collection.oss-cn-guangzhou.aliyuncs.com/")) {
+    const source = new URL(url);
+    if (/\.tiff?$/i.test(source.pathname) && !source.search) {
+      source.search = "?x-oss-process=image/format,jpg";
+      return source.href;
+    }
+  }
+  return url;
+}
+
 export function ImageCard({
   url,
   alt,
@@ -28,6 +40,7 @@ export function ImageCard({
 }: ImageCardProps) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const previewUrl = getPreviewUrl(url);
 
   if (loadFailed) {
     return (
@@ -55,7 +68,7 @@ export function ImageCard({
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={url}
+          src={previewUrl}
           alt={alt}
           loading="lazy"
           onError={() => setLoadFailed(true)}
@@ -79,7 +92,7 @@ export function ImageCard({
         </DialogHeader>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={url}
+          src={previewUrl}
           alt={alt}
           className="max-h-[85vh] w-full object-contain"
         />
