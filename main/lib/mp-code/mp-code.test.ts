@@ -110,6 +110,8 @@ test("analytics catalog accepts mp_code_render / mp_code_open and the server eve
   assert.deepEqual(parseClientEvent("mp_code_open", open), open);
   assert.equal(parseClientEvent("mp_code_open", { ...open, code: "c=AbCdEfGh12" }), null);
   assert.equal(parseClientEvent("mp_code_open", { ...open, wxScene: undefined }), null);
+  assert.deepEqual(parseClientEvent("mp_code_open", { ...open, envVersion: "trial" }), { ...open, envVersion: "trial" });
+  assert.equal(parseClientEvent("mp_code_open", { ...open, envVersion: "beta" }), null);
   assert.ok(SERVER_EVENT_NAMES.includes("mp_code_resolve"));
   assert.deepEqual([...MP_CODE_SOURCES], ["web_share_card", "web_entry_detail", "card_app"]);
   assert.deepEqual(parseClientEvent("mp_code_render", { ...render, source: "card_app" }), { ...render, source: "card_app" });
@@ -157,6 +159,7 @@ test("mp-code route validates input before touching the database or WeChat", asy
     [{ ...okQuery, entryId: "nope" }, "INVALID_PARAMS"],
     [{ ...okQuery, source: "nope" }, "INVALID_SOURCE"],
     [{ ...okQuery, sid: "nope" }, "INVALID_SID"],
+    [{ ...okQuery, env: "beta" }, "INVALID_ENV"],
   ] as const) {
     const response = await get(query);
     assert.equal(response.status, 400);
@@ -183,6 +186,39 @@ test("mp-code route returns a cacheable PNG for untracked codes and a private on
   response = await get({ ...okQuery, source: "web_share_card", sid: sid.toUpperCase() });
   assert.match(response.headers.get("Cache-Control")!, /^private/);
   assert.equal(created[1].shareId, sid);
+});
+
+test("mp-code route generates trial / develop codes on request without caching them", async () => {
+  const saved = process.env.WECHAT_MP_CODE_ENV_VERSION;
+  try {
+    delete process.env.WECHAT_MP_CODE_ENV_VERSION;
+    const { get, created, generated } = loadCodeRoute();
+    for (const env of ["trial", "develop"]) {
+      const response = await get({ ...okQuery, env });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+    }
+    const shared = await get({ ...okQuery, source: "web_share_card", sid, env: "trial" });
+    assert.equal(shared.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual(generated.map((g) => g.env), ["trial", "develop", "trial"]);
+    // The short code does not depend on the environment.
+    assert.deepEqual(JSON.parse(JSON.stringify(created[0])), JSON.parse(JSON.stringify(created[1])));
+    assert.equal(created[2].shareId, sid);
+
+    const release = await get({ ...okQuery, env: "release" });
+    assert.match(release.headers.get("Cache-Control")!, /^public/);
+    assert.equal(generated[3].env, "release");
+
+    // Without `env` the configured default still applies.
+    process.env.WECHAT_MP_CODE_ENV_VERSION = "trial";
+    await get(okQuery);
+    assert.equal(generated[4].env, "trial");
+    await get({ ...okQuery, env: "release" });
+    assert.equal(generated[5].env, "release");
+  } finally {
+    if (saved === undefined) delete process.env.WECHAT_MP_CODE_ENV_VERSION;
+    else process.env.WECHAT_MP_CODE_ENV_VERSION = saved;
+  }
 });
 
 test("mp-code route allows cross-origin reads for the card site", async () => {

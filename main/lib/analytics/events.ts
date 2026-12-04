@@ -189,6 +189,8 @@ export const CLIENT_EVENT_SCHEMAS = {
     shareId: uuid.optional(),
     code: z.string().regex(MP_CODE_PATTERN),
     wxScene: z.number().int().min(0).max(100000),
+    // wx.getAccountInfoSync().miniProgram.envVersion; dashboards count release only.
+    envVersion: z.enum(["release", "trial", "develop"]).optional(),
   }),
 } as const;
 
