@@ -43,16 +43,22 @@ export function OPTIONS() {
   });
 }
 
-/** release by default; preview deployments may set WECHAT_MP_CODE_ENV_VERSION=trial. */
-function codeEnvironment(): WxaCodeEnvironment {
+function isCodeEnvironment(value: string | null | undefined): value is WxaCodeEnvironment {
+  return WXA_CODE_ENVIRONMENTS.includes(value as WxaCodeEnvironment);
+}
+
+/** release unless WECHAT_MP_CODE_ENV_VERSION says otherwise (e.g. trial on previews). */
+function defaultEnvironment(): WxaCodeEnvironment {
   const value = process.env.WECHAT_MP_CODE_ENV_VERSION;
-  return WXA_CODE_ENVIRONMENTS.includes(value as WxaCodeEnvironment) ? (value as WxaCodeEnvironment) : "release";
+  return isCodeEnvironment(value) ? value : "release";
 }
 
 /**
  * Public miniprogram code (#591).
- * GET /api/public/mp-code?target=<id>&<target params>&source=<source>[&sid=<uuid>[&prefetch=1]]
+ * GET /api/public/mp-code?target=<id>&<target params>&source=<source>[&sid=<uuid>[&prefetch=1]][&env=release|trial|develop]
  * Returns the PNG; failures return JSON `{ error, code }` and the page hides the code.
+ * `env` lets miniprogram developers scan a trial / develop build before it is released;
+ * the short code (and so the scene) is the same in every environment. Web pages omit it.
  */
 export async function GET(req: NextRequest) {
   const search = req.nextUrl.searchParams;
@@ -67,6 +73,12 @@ export async function GET(req: NextRequest) {
   if (sid !== null && !UUID.test(sid)) return fail(400, "INVALID_SID", "Invalid sid");
   const prefetch = search.get("prefetch");
   if (prefetch !== null && (prefetch !== "1" || !sid)) return fail(400, "INVALID_PREFETCH", "prefetch=1 requires sid");
+  const envParam = search.get("env");
+  let env: WxaCodeEnvironment = defaultEnvironment();
+  if (envParam !== null) {
+    if (!isCodeEnvironment(envParam)) return fail(400, "INVALID_ENV", "env must be release, trial or develop");
+    env = envParam;
+  }
 
   const ip = clientIpHash(req);
   let shareId: string | null;
@@ -89,7 +101,7 @@ export async function GET(req: NextRequest) {
   let image: { bytes: Buffer; contentType: string };
   try {
     const code = await getOrCreateMpCode({ target: targetId, params, shareId, source });
-    image = await generateUnlimitedCode(target.app, { scene: sceneForCode(code), page: target.page, env: codeEnvironment() });
+    image = await generateUnlimitedCode(target.app, { scene: sceneForCode(code), page: target.page, env });
   } catch (error) {
     console.warn("mp-code: generation failed", error);
     if (error instanceof WxaCodeError && error.code === "NOT_CONFIGURED") return fail(503, "NOT_CONFIGURED", "Miniprogram code is not configured");
@@ -102,7 +114,9 @@ export async function GET(req: NextRequest) {
       "Content-Type": image.contentType,
       // A tracked code is per share; an untracked one is the same for everyone. A request
       // that asked for a share id but was rate limited must not be cached under that URL.
-      "Cache-Control": shareId ? "private, max-age=3600" : sid ? "no-store" : "public, max-age=86400, s-maxage=86400",
+      // Trial / develop codes are for testing and are never cached.
+      "Cache-Control":
+        env !== "release" ? "no-store" : shareId ? "private, max-age=3600" : sid ? "no-store" : "public, max-age=86400, s-maxage=86400",
     },
   });
 }
