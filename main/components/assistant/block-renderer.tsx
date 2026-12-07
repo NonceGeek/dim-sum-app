@@ -11,11 +11,14 @@ import { AudioButton, EntryRow, WordCard } from "./entry-card";
 import { QuizBlock } from "./quiz-block";
 
 export type BlockActions = {
-  /** 用户点击追问建议，作为普通消息发送 */
-  onSend?: (text: string) => void;
+  /** 用户点击追问建议：填入输入框，由用户确认后再发送（#561） */
+  onFill?: (text: string) => void;
   /** 组件内操作（答题结果等），作为 action 消息发送 */
   onAction?: (label: string) => void;
+  /** 生成中或额度耗尽：禁用会触发新回答的操作 */
   disabled?: boolean;
+  /** 额度耗尽：追问建议不可填入 */
+  fillDisabled?: boolean;
 };
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
@@ -135,17 +138,22 @@ function BlockView({ block, actions }: { block: HydratedBlock; actions: BlockAct
       );
 
     case "suggestions":
+      // 每次回答最多 3 个追问（#561）；点击只填入输入框，发送时才计次
       return (
-        <div className="flex flex-wrap gap-2">
-          {block.items.map((item) => (
-            <Suggestion
-              key={item}
-              suggestion={item}
-              disabled={actions.disabled || !actions.onSend}
-              onClick={(value) => actions.onSend?.(value)}
-              className="h-auto rounded-full border-0 bg-muted/60 px-3.5 py-1.5 font-normal whitespace-normal text-muted-foreground hover:text-foreground"
-            />
-          ))}
+        <div>
+          <div className="flex flex-wrap gap-2">
+            {block.items.slice(0, 3).map((item) => (
+              <Suggestion
+                key={item}
+                suggestion={item}
+                title={t("fillHint")}
+                disabled={actions.fillDisabled || !actions.onFill}
+                onClick={(value) => actions.onFill?.(value)}
+                className="h-auto rounded-full border-0 bg-muted/60 px-3.5 py-1.5 font-normal whitespace-normal text-muted-foreground hover:text-foreground"
+              />
+            ))}
+          </div>
+          <p className="mt-1.5 px-1 text-xs text-muted-foreground/70">{t("fillHint")}</p>
         </div>
       );
   }

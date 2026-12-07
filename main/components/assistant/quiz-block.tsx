@@ -108,6 +108,7 @@ export function QuizBlock({
           </span>
           {onAction && (
             <>
+              <span className="text-xs text-muted-foreground/70">{t("actionCost")}</span>
               <Button size="sm" variant="ghost" className="rounded-full" disabled={disabled} onClick={explain}>
                 {t("quizExplain")}
               </Button>

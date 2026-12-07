@@ -13,11 +13,18 @@ import Image from "next/image";
 import {
   ArrowUp,
   BookOpen,
+  Lightbulb,
+  MapPin,
+  MessageSquareText,
   MousePointerClick,
+  RotateCcw,
   Search,
   Square,
   Target,
+  Volume2,
+  type LucideIcon,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useAiPalette } from "@/lib/assistant/ai-palette";
 import {
   AiGlowFrame,
@@ -336,6 +343,14 @@ function UserMessageView({ message }: { message: AssistantUIMessage }) {
   );
 }
 
+/** 空状态的 4 类学习引导（#561），文案在 Assistant.guide.<key> */
+const GUIDE_CATEGORIES: { key: string; icon: LucideIcon }[] = [
+  { key: "expression", icon: MessageSquareText },
+  { key: "usage", icon: Lightbulb },
+  { key: "scene", icon: MapPin },
+  { key: "pronunciation", icon: Volume2 },
+];
+
 const COMPOSER_TRANSITION = {
   type: "spring",
   bounce: 0.12,
@@ -356,20 +371,15 @@ export function AssistantChat({
   const t = useTranslations("Assistant");
   const queryClient = useQueryClient();
   const { data: quota } = useAssistantQuota();
-  const [errorText, setErrorText] = useState<string | null>(null);
+  // quota：额度用尽，不提供重试；failed：回答失败或超时，可重新提交（再计 1 次）
+  const [failure, setFailure] = useState<"quota" | "failed" | null>(null);
   const [hasText, setHasText] = useState(false);
-  // 空状态的示例问题：从题库随机取 3 条，每次打开都不一样（挂载后再随机，避免服务端与客户端渲染不一致）
-  const examplePool = t.raw("examples_pool") as string[];
-  const [exampleChoices, setExampleChoices] = useState(() => examplePool.slice(0, 3));
-  useEffect(() => {
-    const shuffled = [...examplePool].sort(() => Math.random() - 0.5);
-    setExampleChoices(shuffled.slice(0, 3));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [guideKey, setGuideKey] = useState(GUIDE_CATEGORIES[0].key);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const palette = useAiPalette();
   const [focused, setFocused] = useState(false);
 
-  const { messages, sendMessage, status, stop } = useChat<AssistantUIMessage>({
+  const { messages, sendMessage, regenerate, status, stop } = useChat<AssistantUIMessage>({
     id: conversationId,
     messages: initialMessages,
     transport: new DefaultChatTransport({
@@ -390,11 +400,9 @@ export function AssistantChat({
       },
     }),
     onError: (error) => {
-      setErrorText(
-        error.message.includes("QUOTA_EXCEEDED")
-          ? t("quotaExceeded")
-          : t("error"),
-      );
+      setFailure(error.message.includes("QUOTA_EXCEEDED") ? "quota" : "failed");
+      // 失败的提问已计次，刷新剩余次数
+      void queryClient.invalidateQueries({ queryKey: assistantKeys.quota });
     },
     onFinish: () => {
       void queryClient.invalidateQueries({
@@ -440,7 +448,7 @@ export function AssistantChat({
   const send = (text: string, kind: "text" | "action" = "text") => {
     const value = text.trim();
     if (!value || busy || quotaExhausted) return;
-    setErrorText(null);
+    setFailure(null);
     setHasText(false);
     sentAtRef.current = Date.now();
     if (!messages.length) onFirstMessage?.();
@@ -449,6 +457,41 @@ export function AssistantChat({
       metadata: kind === "action" ? { kind: "action" } : undefined,
     });
   };
+
+  /** 推荐问题与追问建议：只填入输入框并聚焦，由用户确认发送（#561） */
+  const fill = (text: string) => {
+    const el = textareaRef.current;
+    if (!el || quotaExhausted) return;
+    el.value = text;
+    setHasText(Boolean(text.trim()));
+    el.focus();
+    el.setSelectionRange(text.length, text.length);
+  };
+
+  /** 回答失败后重新提交同一条消息：服务端会再记 1 次提问 */
+  const retry = () => {
+    if (busy || quotaExhausted) return;
+    setFailure(null);
+    sentAtRef.current = Date.now();
+    void regenerate();
+  };
+
+  const failureView = failure && (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-destructive">
+        {failure === "quota" ? t("quotaExceeded") : t("error")}
+      </span>
+      {failure === "failed" && !quotaExhausted && (
+        <>
+          <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={retry}>
+            <RotateCcw className="size-3.5" />
+            {t("retry")}
+          </Button>
+          <span className="text-xs text-muted-foreground">{t("retryCost")}</span>
+        </>
+      )}
+    </div>
+  );
 
   // 首页带来的问题只发送一次（开发模式下 effect 会执行两次）
   const sentInitialQuery = useRef(false);
@@ -473,9 +516,10 @@ export function AssistantChat({
         };
 
   const actions: BlockActions = {
-    onSend: (text) => send(text),
+    onFill: fill,
     onAction: (label) => send(label, "action"),
     disabled: busy || quotaExhausted,
+    fillDisabled: quotaExhausted,
   };
 
   // 空状态与对话中共用 layoutId：首次提问时输入框从页面中间平滑移到底部
@@ -528,6 +572,7 @@ export function AssistantChat({
             >
               <PromptInputBody>
                 <PromptInputTextarea
+                  ref={textareaRef}
                   maxLength={500}
                   disabled={quotaExhausted}
                   placeholder={
@@ -563,7 +608,7 @@ export function AssistantChat({
   };
 
   if (!messages.length) {
-    const examples = exampleChoices;
+    const guideQuestions = t.raw(`guide.${guideKey}.questions`) as string[];
     return (
       // 与首页保持一致：输入框纵向位置对齐首页（logo 在标题同行，padding 补足高度差）、背景光晕、标题与副标题动效、发光输入框
       <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-4 pt-[calc(15svh-2.75rem)] md:pt-[calc(18vh-0.45rem)]">
@@ -646,23 +691,53 @@ export function AssistantChat({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.4, delay: 0.35 }}
-            className="mt-4 flex flex-wrap justify-center gap-2"
+            className="mt-5 w-full"
           >
-            {examples.map((example) => (
-              <Suggestion
-                key={example}
-                suggestion={example}
-                disabled={quotaExhausted}
-                onClick={(value) => send(value)}
-                className="rounded-full border-0 bg-muted/60 font-normal text-muted-foreground hover:text-foreground"
-              />
-            ))}
-          </motion.div>
-          {errorText && (
-            <p className="mt-4 text-center text-sm text-destructive">
-              {errorText}
+            {/* 4 类学习引导：先选类别，再点问题填入输入框 */}
+            <div
+              role="tablist"
+              aria-label={t("guideLabel")}
+              className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+            >
+              {GUIDE_CATEGORIES.map(({ key, icon: Icon }) => {
+                const selected = key === guideKey;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setGuideKey(key)}
+                    className={cn(
+                      "flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm transition-colors",
+                      selected
+                        ? "bg-foreground/[0.06] font-medium text-foreground ring-1 ring-border"
+                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-4" />
+                    {t(`guide.${key}.title`)}
+                  </button>
+                );
+              })}
+            </div>
+            <div role="tabpanel" className="mt-3 flex flex-wrap justify-center gap-2">
+              {guideQuestions.map((question) => (
+                <Suggestion
+                  key={question}
+                  suggestion={question}
+                  title={t("fillHint")}
+                  disabled={quotaExhausted}
+                  onClick={fill}
+                  className="rounded-full border-0 bg-muted/60 font-normal text-muted-foreground hover:text-foreground"
+                />
+              ))}
+            </div>
+            <p className="mt-3 text-center text-xs text-muted-foreground/70">
+              {t("scopeNote")}
             </p>
-          )}
+          </motion.div>
+          {failureView && <div className="mt-4 flex justify-center">{failureView}</div>}
         </div>
       </div>
     );
@@ -700,7 +775,7 @@ export function AssistantChat({
               </AiShimmerText>
             </Message>
           )}
-          {errorText && <p className="text-sm text-destructive">{errorText}</p>}
+          {failureView}
         </ConversationContent>
         <ConversationScrollButton />
       </Conversation>
