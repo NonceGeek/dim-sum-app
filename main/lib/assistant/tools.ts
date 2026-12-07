@@ -137,7 +137,7 @@ export function createAssistantTools(grounding: Grounding, trace: ToolTraceItem[
 
     show_blocks: tool({
       description:
-        "向用户展示交互组件。组件里的 corpusId / questionId 必须来自本轮工具结果或此前已展示的组件。每轮回答最多调用一次。",
+        "向用户展示交互组件。组件里的 corpusId / questionId 必须来自本轮工具结果或此前已展示的组件。每轮回答只展示一次；没有展示出任何组件时可以先取数据再调用。",
       inputSchema: showBlocksInputSchema,
       execute: async ({ blocks }) => {
         const grounded = groundBlocks(blocks as Block[], grounding);
@@ -154,7 +154,10 @@ export function createAssistantTools(grounding: Grounding, trace: ToolTraceItem[
         type: "text",
         value:
           `已展示 ${output.blocks.length} 个组件` +
-          (output.dropped ? `；${output.dropped} 个组件因 id 未经检索或无内容被丢弃` : ""),
+          (output.dropped ? `；${output.dropped} 个组件因 id 未经检索或无内容被丢弃` : "") +
+          (output.blocks.length
+            ? ""
+            : "。没有展示任何组件：请先调用 find_cloze_questions 或 search_corpus 取得 id，再调用 show_blocks"),
       }),
     }),
   };

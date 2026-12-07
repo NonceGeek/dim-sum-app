@@ -26,9 +26,13 @@ export function streamAssistant(params: {
     // 工具串行执行：多个检索并发会抢占数据库连接池（每实例 3 个连接），导致 P2028
     toolCallConcurrency: 1,
     prepareStep: ({ steps, stepNumber }) => {
-      // 只有成功执行的 show_blocks 才算已展示；参数无效时允许重试
+      // 只有展示出组件的 show_blocks 才算已展示；参数无效或组件全被丢弃（id 未经检索）时允许重试
       const shown = steps.some((step) =>
-        step.toolResults.some((result) => result.toolName === "show_blocks"),
+        step.toolResults.some(
+          (result) =>
+            result.toolName === "show_blocks" &&
+            ((result.output as { blocks?: unknown[] } | undefined)?.blocks?.length ?? 0) > 0,
+        ),
       );
       if (shown) return { toolChoice: "none" };
       // 查到练习题后下一步直接出题，不给模型只写文字就结束的机会（#613）
