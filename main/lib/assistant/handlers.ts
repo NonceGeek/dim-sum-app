@@ -6,7 +6,7 @@ import { getStringRouteParam } from "@/lib/app-route-context";
 import { prisma } from "@/lib/prisma";
 import { fetchEntryIdentitiesByUniqueIds } from "@/lib/search/entry-query";
 import { streamAssistant, summarizeSteps } from "./agent";
-import { stripJyutping, type Block, type HydratedBlock } from "./blocks";
+import { stripBlockMarkers, stripJyutping, type Block, type HydratedBlock } from "./blocks";
 import {
   ensureConversation,
   findOwnedConversation,
@@ -68,7 +68,7 @@ function showBlocksOutputs(steps: readonly StepLike[]): ShowBlocksOutput[] {
 
 /** 一轮回答的最终文字（去掉模型自行书写的粤拼），与落库内容一致。 */
 export function answerText(steps: readonly StepLike[]): string {
-  return stripJyutping(steps.map((step) => step.text).join("\n")).text;
+  return stripJyutping(stripBlockMarkers(steps.map((step) => step.text).join("\n"))).text;
 }
 
 /** 入口带的词条：查到公开语料时给模型看摘要，查不到就忽略。 */

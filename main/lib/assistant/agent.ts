@@ -3,7 +3,7 @@ import type { Grounding } from "./blocks";
 import { getAssistantModel } from "./model";
 import { ASSISTANT_INSTRUCTIONS } from "./prompt";
 import { balanceJson } from "./repair";
-import { stripJyutpingTransform } from "./stream";
+import { stripBlockMarkerTransform, stripJyutpingTransform } from "./stream";
 import { createAssistantTools, type AssistantTools, type ToolTraceItem } from "./tools";
 
 export const MAX_STEPS = 6;
@@ -31,6 +31,11 @@ export function streamAssistant(params: {
         step.toolResults.some((result) => result.toolName === "show_blocks"),
       );
       if (shown) return { toolChoice: "none" };
+      // 查到练习题后下一步直接出题，不给模型只写文字就结束的机会（#613）
+      const lastStep = steps.at(-1);
+      if (lastStep?.toolResults.some((result) => result.toolName === "find_cloze_questions")) {
+        return { toolChoice: { type: "tool", toolName: "show_blocks" } };
+      }
       const usedTools = steps.some((step) => step.toolCalls.length > 0);
       if (usedTools && stepNumber >= FORCE_SHOW_BLOCKS_STEP) {
         return { toolChoice: { type: "tool", toolName: "show_blocks" } };
@@ -41,7 +46,8 @@ export function streamAssistant(params: {
       const input = balanceJson(toolCall.input);
       return input ? { ...toolCall, input } : null;
     },
-    experimental_transform: stripJyutpingTransform<AssistantTools>(),
+    // 先去掉组件摘要，再去粤拼（摘要里的 quiz(1,2) 不能被当成粤拼处理）
+    experimental_transform: [stripBlockMarkerTransform<AssistantTools>(), stripJyutpingTransform<AssistantTools>()],
     onEnd: params.onEnd,
   });
   return { result, tools };
