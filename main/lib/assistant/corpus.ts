@@ -206,14 +206,20 @@ export async function findClozeQuestions(params: {
   keyword?: string;
   scene?: string;
   limit: number;
+  /** 本会话已出过的题，不再重复出 */
+  excludeIds?: number[];
 }): Promise<QuizQuestion[]> {
   const keyword = params.keyword?.trim();
   const scene = params.scene?.trim();
+  const exclude = params.excludeIds?.length
+    ? Prisma.sql`and id not in (${Prisma.join(params.excludeIds.map((id) => BigInt(id)))})`
+    : Prisma.empty;
   const rows = await prisma.$queryRaw<ClozeRow[]>(Prisma.sql`
     select id, scene, payload from public.game_cloze_questions
     where status = 'active'
       ${scene ? Prisma.sql`and scene = ${scene}` : Prisma.empty}
       ${keyword ? Prisma.sql`and payload::text like ${`%${keyword.replace(/[\\%_]/g, "\\$&")}%`}` : Prisma.empty}
+      ${exclude}
     order by random()
     limit ${params.limit}
   `);

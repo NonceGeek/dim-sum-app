@@ -1,6 +1,6 @@
 import type { ModelMessage, UIMessage } from "ai";
 import { prisma } from "@/lib/prisma";
-import { corpusIdsOf, questionIdsOf, type Block, type Grounding } from "./blocks";
+import { corpusIdsOf, questionIdsOf, stripBlockMarkers, type Block, type Grounding } from "./blocks";
 import { hydrateBlockGroups } from "./hydrate";
 
 export const HISTORY_LIMIT = 12;
@@ -94,23 +94,38 @@ export async function loadRecentMessages(conversationId: string, limit = HISTORY
   return rows.reverse();
 }
 
-function describeBlocks(blocks: Block[]): string {
-  if (!blocks.length) return "";
-  const parts = blocks.map((block) => {
-    const ids = [...corpusIdsOf(block), ...questionIdsOf(block)];
-    if (block.type === "corpus_results") return `corpus_results(${block.query})`;
-    if (block.type === "text") return `text(${block.markdown.slice(0, 120)})`;
-    return ids.length ? `${block.type}(${ids.join(",")})` : block.type;
-  });
-  return `\n[已展示组件: ${parts.join("; ")}]`;
-}
-
-/** 历史消息转模型输入：组件只给出类型与 id 摘要，节省 token。 */
+/**
+ * 历史消息转模型输入。展示过的组件还原成一次真实的 show_blocks 调用（只含类型与 id），
+ * 不再把摘要拼进回答文字：否则模型会模仿摘要格式直接写字，跳过工具调用（#613）。
+ */
 export function toModelMessages(rows: StoredMessage[]): ModelMessage[] {
   return rows.flatMap((row): ModelMessage[] => {
     if (row.role === "assistant") {
-      const text = `${row.content}${describeBlocks(storedBlocks(row))}`.trim();
-      return text ? [{ role: "assistant", content: text }] : [];
+      const text = stripBlockMarkers(row.content).trim();
+      const blocks = storedBlocks(row);
+      const messages: ModelMessage[] = [];
+      if (blocks.length) {
+        const toolCallId = `history-${row.id}`;
+        messages.push(
+          {
+            role: "assistant",
+            content: [{ type: "tool-call", toolCallId, toolName: "show_blocks", input: { blocks } }],
+          },
+          {
+            role: "tool",
+            content: [
+              {
+                type: "tool-result",
+                toolCallId,
+                toolName: "show_blocks",
+                output: { type: "text", value: `已展示 ${blocks.length} 个组件` },
+              },
+            ],
+          },
+        );
+      }
+      if (text) messages.push({ role: "assistant", content: text });
+      return messages;
     }
     if (row.role === "action") {
       return [{ role: "user", content: `[用户在组件上的操作] ${row.content}` }];
