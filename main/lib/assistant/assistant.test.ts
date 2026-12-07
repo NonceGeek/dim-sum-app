@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockSchema, groundBlocks, stripJyutping, type Block } from "./blocks";
+import { blockSchema, groundBlocks, stripBlockMarkers, stripJyutping, type Block } from "./blocks";
 import { groundingFromHistory, toModelMessages, type StoredMessage } from "./conversation";
 import { startOfShanghaiDay } from "./quota";
 import { balanceJson } from "./repair";
 import { withPoolRetry } from "./corpus";
-import { splitStreamingText, stripJyutpingTransform } from "./stream";
+import { splitMarkerText, splitStreamingText, stripBlockMarkerTransform, stripJyutpingTransform } from "./stream";
 
 const grounding = () => ({
   corpusIds: new Set([1, 2, 3]),
@@ -86,23 +86,70 @@ const row = (role: string, content: string, blocks: Block[] = []): StoredMessage
   created_at: new Date(0),
 });
 
-test("history converts to model messages with block summaries", () => {
+test("history replays shown blocks as show_blocks tool calls, not text summaries", () => {
+  const blocks: Block[] = [
+    { type: "word_card", corpusId: 1 },
+    { type: "corpus_results", query: "饭堂" },
+  ];
   const messages = toModelMessages([
     row("user", "饭堂点讲"),
-    row("assistant", "睇下呢张卡", [
-      { type: "word_card", corpusId: 1 },
-      { type: "corpus_results", query: "饭堂" },
-    ]),
+    { ...row("assistant", "睇下呢张卡", blocks), id: "a1" },
+    { ...row("assistant", "再来一组\n[已展示组件: quiz(7,8)]"), id: "a2" },
     row("action", "第 1 题答错"),
   ]);
   assert.deepEqual(messages, [
     { role: "user", content: "饭堂点讲" },
     {
       role: "assistant",
-      content: "睇下呢张卡\n[已展示组件: word_card(1); corpus_results(饭堂)]",
+      content: [{ type: "tool-call", toolCallId: "history-a1", toolName: "show_blocks", input: { blocks } }],
     },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "history-a1",
+          toolName: "show_blocks",
+          output: { type: "text", value: "已展示 2 个组件" },
+        },
+      ],
+    },
+    { role: "assistant", content: "睇下呢张卡" },
+    { role: "assistant", content: "再来一组" },
     { role: "user", content: "[用户在组件上的操作] 第 1 题答错" },
   ]);
+  assert.ok(!JSON.stringify(messages).includes("已展示组件"));
+});
+
+test("model-copied block summaries are removed from answers", () => {
+  assert.equal(stripBlockMarkers("继续加油！聚焦交通～ [已展示组件: quiz(1752,1770,1708)]"), "继续加油！聚焦交通～");
+  assert.equal(stripBlockMarkers("好\n[已展示组件：word_card(1); corpus_results(饭堂)]\n再见"), "好\n再见");
+  assert.equal(stripBlockMarkers("[注意] 这不是组件"), "[注意] 这不是组件");
+});
+
+test("streaming removes block summaries split across chunks", async () => {
+  const chunks = ["继续加油！[已", "展示组件: quiz(1752,", "1770,1708)] 好", "，[注意]完"];
+  const parts = [
+    { type: "text-start", id: "t" },
+    ...chunks.map((text) => ({ type: "text-delta", id: "t", text })),
+    { type: "text-end", id: "t" },
+  ];
+  const transform = stripBlockMarkerTransform()({ tools: {} as never, stopStream: () => {} });
+  const writer = transform.writable.getWriter();
+  const reading = (async () => {
+    let text = "";
+    const reader = transform.readable.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return text;
+      if (value.type === "text-delta") text += value.text;
+    }
+  })();
+  for (const part of parts) await writer.write(part as never);
+  await writer.close();
+  assert.equal(await reading, "继续加油！ 好，[注意]完");
+  assert.deepEqual(splitMarkerText("abc[已展"), { ready: "abc", pending: "[已展" });
+  assert.deepEqual(splitMarkerText("abc[注意"), { ready: "abc[注意", pending: "" });
 });
 
 test("ids shown earlier in the conversation stay grounded", () => {

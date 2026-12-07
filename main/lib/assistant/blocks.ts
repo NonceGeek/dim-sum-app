@@ -199,3 +199,14 @@ export function groundBlocks(
   }
   return { blocks: kept, dropped, strippedJyutping };
 }
+
+/**
+ * 旧版历史摘要的格式「[已展示组件: quiz(1,2)]」。模型偶尔会照抄进回答文字，
+ * 它不是组件，显示和落库前都要去掉（#613）。
+ */
+const BLOCK_MARKER = /\n?[ \t]*\[已展示组件[:：][^\]\n]*\]/g;
+export const BLOCK_MARKER_PREFIX = "[已展示组件";
+
+export function stripBlockMarkers(text: string): string {
+  return text.replace(BLOCK_MARKER, "");
+}
