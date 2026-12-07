@@ -10,6 +10,11 @@ export const MAX_STEPS = 6;
 // 到这一步还没展示组件时强制调用 show_blocks，留最后一步收尾
 const FORCE_SHOW_BLOCKS_STEP = MAX_STEPS - 2;
 
+function hasQuizBlock(input: unknown): boolean {
+  const blocks = (input as { blocks?: { type?: string }[] } | undefined)?.blocks;
+  return Array.isArray(blocks) && blocks.some((block) => block?.type === "quiz");
+}
+
 export function streamAssistant(params: {
   messages: ModelMessage[];
   grounding: Grounding;
@@ -37,6 +42,10 @@ export function streamAssistant(params: {
       if (shown) return { toolChoice: "none" };
       // 查到练习题后下一步直接出题，不给模型只写文字就结束的机会（#613）
       const lastStep = steps.at(-1);
+      // 出题用的题号全部无效（模型没查题就出题）：先查题，再由下一条规则出题
+      if (lastStep?.toolCalls.some((call) => call.toolName === "show_blocks" && hasQuizBlock(call.input))) {
+        return { toolChoice: { type: "tool", toolName: "find_cloze_questions" } };
+      }
       if (lastStep?.toolResults.some((result) => result.toolName === "find_cloze_questions")) {
         return { toolChoice: { type: "tool", toolName: "show_blocks" } };
       }
