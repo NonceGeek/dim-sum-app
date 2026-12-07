@@ -1,6 +1,7 @@
 'use client';
 
 import { useLocale, useTranslations } from 'next-intl';
+import { useSession } from 'next-auth/react';
 import { usePathname } from '@/i18n/navigation';
 import { useSearchParams } from 'next/navigation';
 import { Languages } from 'lucide-react';
@@ -12,26 +13,42 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { routing } from '@/i18n/routing';
+import { isAppLocale } from '@/lib/locale-preference';
 
 const localeLabels: Record<string, string> = {
   'zh-CN': '简体中文',
   'en': 'English',
 };
 
-export function LocaleSwitcher() {
+/** Switches language, saving it on the account first when signed in so it follows the user. */
+export function useSwitchLocale() {
   const locale = useLocale();
-  const t = useTranslations('Common');
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { status, update } = useSession();
 
-  function switchLocale(newLocale: string) {
-    if (newLocale === locale || !routing.locales.includes(newLocale as typeof routing.locales[number])) return;
+  return async function switchLocale(newLocale: string) {
+    if (newLocale === locale || !isAppLocale(newLocale)) return;
+    if (status === 'authenticated') {
+      // Refreshes the session token too; proxy would otherwise send us back to the old saved locale.
+      try {
+        await update({ locale: newLocale });
+      } catch (error) {
+        console.error('Failed to save language preference', error);
+      }
+    }
     const search = searchParams.toString();
     // Explicit prefix lets middleware persist the preference before removing the
     // default prefix. Reload also discards redirects prefetched in the old locale.
     const target = `/${newLocale}${pathname === '/' ? '' : pathname}`;
     window.location.assign(`${target}${search ? `?${search}` : ''}${window.location.hash}`);
-  }
+  };
+}
+
+export function LocaleSwitcher() {
+  const locale = useLocale();
+  const t = useTranslations('Common');
+  const switchLocale = useSwitchLocale();
 
   return (
     <DropdownMenu modal={false}>

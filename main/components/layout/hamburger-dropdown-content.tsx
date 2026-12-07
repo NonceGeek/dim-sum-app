@@ -1,8 +1,6 @@
 "use client";
 
 import { Link } from "@/i18n/navigation";
-import { useRouter, usePathname } from "@/i18n/navigation";
-import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { ThemeToggle } from "@/components/theme-toggle/theme-toggle";
 import {
@@ -13,6 +11,7 @@ import {
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 import { routing } from "@/i18n/routing";
+import { useSwitchLocale } from "@/components/locale-switcher";
 
 const localeLabels: Record<string, string> = {
   en: "English",
@@ -29,15 +28,7 @@ export function HamburgerDropdownContent() {
   const t = useTranslations("Nav");
   const tCommon = useTranslations("Common");
   const locale = useLocale();
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  function switchLocale(newLocale: string) {
-    const search = searchParams.toString();
-    const fullPath = search ? `${pathname}?${search}` : pathname;
-    router.replace(fullPath, { locale: newLocale });
-  }
+  const switchLocale = useSwitchLocale();
 
   return (
     <>

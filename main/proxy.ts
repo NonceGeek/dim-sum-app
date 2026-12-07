@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { Role } from '@prisma/client';
 import { isCronJob, isDelegatedCollectionPage, isReviewWebhook } from '@/lib/admin-route-access';
+import { isAppLocale, LOCALE_COOKIE_NAME, LOCALE_COOKIE_OPTIONS, preferredLocaleRedirectPath } from '@/lib/locale-preference';
 
 const intlMiddleware = createMiddleware(routing);
 
@@ -93,10 +94,9 @@ export default async function proxy(request: NextRequest) {
   }
 
   const isProtected = protectedPatterns.some(p => p.test(strippedPathname));
+  const token = await getToken({ req: request });
 
   if (isProtected) {
-    const token = await getToken({ req: request });
-
     if (!token) {
       return redirectToHomeLogin(request, "required", pathname + request.nextUrl.search);
     }
@@ -111,6 +111,23 @@ export default async function proxy(request: NextRequest) {
     if (adminPattern.test(strippedPathname) && !token.isSystemAdmin && !token.isSuperAdmin && !isDelegatedCollectionPage(strippedPathname)) {
       const locale = routing.locales.find(l => pathname.startsWith(`/${l}`)) || routing.defaultLocale;
       return NextResponse.redirect(new URL(`/${locale}`, request.url));
+    }
+  }
+
+  // A signed-in user's saved language wins over the URL prefix, cookie and browser language.
+  if (isAppLocale(token?.locale)) {
+    const target = preferredLocaleRedirectPath(
+      pathname,
+      request.nextUrl.search,
+      request.cookies.get(LOCALE_COOKIE_NAME)?.value,
+      token.locale,
+    );
+    if (target) {
+      const response = NextResponse.redirect(new URL(target, request.url));
+      // Set the cookie here: next-intl skips it when the browser language already matches,
+      // and the unprefixed follow-up request would otherwise redirect again.
+      response.cookies.set(LOCALE_COOKIE_NAME, token.locale, LOCALE_COOKIE_OPTIONS);
+      return response;
     }
   }
 

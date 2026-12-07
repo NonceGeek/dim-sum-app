@@ -56,6 +56,8 @@ model User {
   status                                                                                    UserStatus                                 @default(ACTIVE)
   mergedIntoId                                                                              String?
   isSuperAdmin                                                                              Boolean                                    @default(false)
+  /// 用户界面语言偏好（next-intl locale，如 zh-CN / en），为空时按浏览器 cookie 或请求语言
+  preferredLocale String?
   accounts                                                                                  Account[]
   sessions                                                                                  Session[]
   walletNonces                                                                              WalletNonce[]
