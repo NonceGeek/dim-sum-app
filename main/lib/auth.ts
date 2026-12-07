@@ -8,6 +8,7 @@ import WechatProvider from "@/providers/wechat";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { Role } from "@prisma/client";
 import { prisma } from "./prisma";
+import { isAppLocale } from "./locale-preference";
 
 // 扩展 Profile 类型以包含微信特定字段
 interface WeChatProfile {
@@ -29,6 +30,7 @@ declare module "next-auth" {
       role?: Role;
       isSystemAdmin?: boolean;
       isSuperAdmin?: boolean;
+      preferredLocale?: string;
     };
   }
 }
@@ -42,6 +44,8 @@ declare module "next-auth/jwt" {
     image?: string | null;
     isSystemAdmin?: boolean;
     isSuperAdmin?: boolean;
+    /** Saved UI language; proxy keeps page requests in this locale. */
+    locale?: string;
   }
 }
 
@@ -82,7 +86,7 @@ export const authOptions: AuthOptions = {
       // console.log('Redirect callback end:', { result: urlObj.toString() });
       return urlObj.toString();
     },
-    async jwt({ token, user, account, profile }) {
+    async jwt({ token, user, account, profile, trigger, session }) {
       // console.log('=== JWT Callback start ===');
       // console.log('token:', token);
       // console.log('user:', user);
@@ -140,6 +144,17 @@ export const authOptions: AuthOptions = {
         token.role = (user as any).role;
         token.isSystemAdmin = (user as any).isSystemAdmin;
         token.isSuperAdmin = (user as any).isSuperAdmin;
+        const savedLocale = (user as { preferredLocale?: string | null }).preferredLocale;
+        token.locale = isAppLocale(savedLocale) ? savedLocale : undefined;
+      }
+
+      // The locale switcher calls useSession().update({ locale }) to save the choice on the account.
+      if (trigger === "update" && token.id && isAppLocale(session?.locale)) {
+        await prisma.user.update({
+          where: { id: token.id },
+          data: { preferredLocale: session.locale },
+        });
+        token.locale = session.locale;
       }
 
       // console.log('JWT Callback end:', {
@@ -160,6 +175,7 @@ export const authOptions: AuthOptions = {
         session.user.image = token.image;
         session.user.isSystemAdmin = token.isSystemAdmin;
         session.user.isSuperAdmin = token.isSuperAdmin;
+        session.user.preferredLocale = token.locale;
       }
 
       // console.log('Session Callback end:', {
