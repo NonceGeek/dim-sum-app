@@ -138,3 +138,61 @@ test("#590 assistant_entry_click records the miniprogram entry", () => {
   assert.equal(row.source, "miniprogram");
   assert.deepEqual(row.properties, { source: "daily_entry", app: "search-app" });
 });
+
+test("#622 assistant interaction events", () => {
+  const conversationId = "1f1c3d9a-1b2c-4d5e-8f90-123456789abc";
+  const playSessionId = "2f1c3d9a-1b2c-4d5e-8f90-123456789abc";
+  const loadAttemptId = "3f1c3d9a-1b2c-4d5e-8f90-123456789abc";
+
+  // 音频：assistant 单独一种格式，不需要义项 / 内容块下标
+  const play = {
+    surface: "assistant", entryId: "e1", audioId: "/a.m4a", playSessionId, target: "expression",
+    position: 0, conversationId, answerBlockType: "word_card", answerBlockIndex: 0,
+  };
+  assert.deepEqual(parseClientEvent("audio_play", play), play);
+  assert.deepEqual(
+    parseClientEvent("audio_error", { ...play, loadAttemptId, errorType: "timeout" }),
+    { ...play, loadAttemptId, errorType: "timeout" },
+  );
+  assert.equal(parseClientEvent("audio_play", { ...play, conversationId: undefined }), null);
+  assert.equal(parseClientEvent("audio_play", { ...play, audioId: "https://x/a.m4a?sig=1" }), null);
+  assert.equal(parseClientEvent("audio_error", play), null);
+  // 搜索 / 详情页的旧格式不变：仍然要求 senseIndex
+  assert.equal(
+    parseClientEvent("audio_play", { entryId: "e1", audioId: "/a.m4a", playSessionId, surface: "search_result", target: "expression" }),
+    null,
+  );
+
+  // 追问建议
+  const suggestion = {
+    conversationId, origin: "suggestions", action: "send", text: "再举个例子", position: 1,
+    answerBlockType: "suggestions", answerBlockIndex: 2,
+  };
+  assert.deepEqual(parseClientEvent("assistant_suggestion_click", suggestion), suggestion);
+  assert.equal(parseClientEvent("assistant_suggestion_click", { ...suggestion, answerBlockIndex: undefined }), null);
+  const welcome = { conversationId, origin: "welcome", action: "fill", text: "饭堂点讲？", position: 0, category: "expression" };
+  assert.deepEqual(parseClientEvent("assistant_suggestion_click", welcome), welcome);
+  assert.equal(parseClientEvent("assistant_suggestion_click", { ...welcome, answerBlockIndex: 0 }), null);
+  assert.equal(parseClientEvent("assistant_suggestion_click", { ...welcome, action: "click" }), null);
+
+  // 词条点击
+  const card = { entryId: "e1", position: 2, conversationId, answerBlockType: "example_list", answerBlockIndex: 1 };
+  assert.deepEqual(parseClientEvent("assistant_card_click", card), card);
+  assert.equal(parseClientEvent("assistant_card_click", { ...card, answerBlockType: "quiz" }), null);
+  const row = toRow("assistant_card_click", { ...card, app: "search-app" }, { source: "miniprogram" });
+  assert.equal(row.entry_id, "e1");
+  assert.deepEqual(row.properties, { position: 2, conversationId, answerBlockType: "example_list", answerBlockIndex: 1, app: "search-app" });
+
+  // 练习作答
+  const answer = {
+    questionId: 1752, optionIndex: 1, correct: false, questionIndex: 0, questionCount: 3, fromHistory: false,
+    conversationId, answerBlockType: "quiz", answerBlockIndex: 0,
+  };
+  assert.deepEqual(parseClientEvent("assistant_quiz_answer", answer), answer);
+  assert.equal(parseClientEvent("assistant_quiz_answer", { ...answer, fromHistory: undefined }), null);
+  assert.equal(parseClientEvent("assistant_quiz_answer", { ...answer, answerBlockType: "word_card" }), null);
+
+  // 未采用的事件仍然丢弃
+  assert.equal(parseClientEvent("assistant_quiz_complete", { conversationId }), null);
+  assert.equal(parseClientEvent("assistant_quiz_action", { conversationId }), null);
+});
