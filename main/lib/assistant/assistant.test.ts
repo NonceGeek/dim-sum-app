@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { blockSchema, groundBlocks, stripBlockMarkers, stripJyutping, type Block } from "./blocks";
-import { groundingFromHistory, toModelMessages, type StoredMessage } from "./conversation";
+import { collapseRetries, groundingFromHistory, toModelMessages, type StoredMessage } from "./conversation";
 import { startOfShanghaiDay } from "./quota";
 import { balanceJson } from "./repair";
 import { withPoolRetry } from "./corpus";
@@ -255,4 +255,23 @@ test("withPoolRetry retries once on P2028 and rethrows other errors", async () =
     }),
   );
   assert.equal(otherCalls, 1);
+});
+
+test("retried questions without an answer appear once (#561)", () => {
+  const at = new Date();
+  const row = (id: string, role: string, content: string): StoredMessage => ({
+    id, role, content, blocks: [], created_at: at,
+  });
+  const rows = [
+    row("1", "user", "点样讲多谢？"),
+    row("2", "user", "点样讲多谢？ "),
+    row("3", "assistant", "可以讲「唔该」。"),
+    row("4", "user", "点样讲多谢？"),
+    row("5", "action", "再来一组"),
+    row("6", "action", "再来一组"),
+  ];
+  assert.deepEqual(collapseRetries(rows).map((r) => r.id), ["2", "3", "4", "6"]);
+  const messages = toModelMessages(rows);
+  assert.equal(messages.length, 4);
+  assert.deepEqual(messages[0], { role: "user", content: "点样讲多谢？ " });
 });

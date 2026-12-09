@@ -84,6 +84,18 @@ function isDone(part: ToolPart) {
   return part.state === "output-available" || part.state === "output-error";
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** UUID v4；非安全上下文（如局域网 http 调试）没有 randomUUID 时用 getRandomValues 生成 */
+function newRequestId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function messageText(message: AssistantUIMessage): string {
   return message.parts
     .map((part) => (part.type === "text" ? part.text : ""))
@@ -382,15 +394,21 @@ export function AssistantChat({
   const { messages, sendMessage, regenerate, status, stop } = useChat<AssistantUIMessage>({
     id: conversationId,
     messages: initialMessages,
+    // 消息 id 用 UUID，作为 requestId 发给服务端去重（#561）
+    generateId: newRequestId,
     transport: new DefaultChatTransport({
       api: "/api/assistant/chat",
       // 服务端保存了历史，只发送最新一条
-      prepareSendMessagesRequest: ({ id, messages }) => {
+      prepareSendMessagesRequest: ({ id, messages, trigger }) => {
         const last = messages[messages.length - 1];
         const text = last ? messageText(last) : "";
+        // 重新提交是一次新的提问（再计 1 次），换新的 requestId
+        const requestId =
+          trigger === "regenerate-message" ? newRequestId() : last?.id;
         return {
           body: {
             id,
+            ...(requestId && UUID_PATTERN.test(requestId) ? { requestId } : {}),
             message:
               last?.metadata?.kind === "action"
                 ? { kind: "action", label: text }

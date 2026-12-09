@@ -17,7 +17,7 @@ import {
   type AssistantTiming,
 } from "./conversation";
 import { getAssistantModel, getAssistantModelId } from "./model";
-import { getQuota } from "./quota";
+import { acceptCountedMessage, getQuota } from "./quota";
 import {
   buildContextNote,
   parseChatRequest,
@@ -92,7 +92,7 @@ export async function handleAssistantChat(
   if (!request) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
-  const { id, message, context } = request;
+  const { id, message, context, requestId } = request;
   const content = message.kind === "text" ? message.text : message.label;
   const role = message.kind === "text" ? "user" : "action";
   const json = wantsJsonResponse(req.url, client);
@@ -121,9 +121,26 @@ export async function handleAssistantChat(
   }
 
   const history = await loadRecentMessages(conversation.id);
-  await prisma.assistant_messages.create({
-    data: { conversation_id: conversation.id, user_id: userId, role, content },
+  const accepted = await acceptCountedMessage({
+    conversationId: conversation.id,
+    userId,
+    role,
+    content,
+    requestId,
   });
+  if (accepted.status === "quota_exceeded") {
+    return NextResponse.json(
+      { error: "Daily limit reached", code: "QUOTA_EXCEEDED", quota: accepted.quota },
+      { status: 429 },
+    );
+  }
+  if (accepted.status === "duplicate") {
+    // 只有带 requestId 的请求会走到这里；原请求仍在处理或已完成，不重复回答、不计次
+    return NextResponse.json(
+      { error: "Duplicate request", code: "DUPLICATE_REQUEST" },
+      { status: 409 },
+    );
+  }
 
   // context 只在会话第一条消息生效
   const grounding = groundingFromHistory(history);
@@ -134,11 +151,12 @@ export async function handleAssistantChat(
     modelContent = withContextNote(content, buildContextNote(context, entry));
   }
 
+  // 重新提交时历史末尾是失败的同一提问，与本条合并（collapseRetries）
+  const pending = { id: "pending", role, content, blocks: [], created_at: new Date() };
+  const modelRows = toModelMessages([...history, pending]);
   const messages: ModelMessage[] = [
-    ...toModelMessages(history),
-    ...toModelMessages([
-      { id: "pending", role, content: modelContent, blocks: [], created_at: new Date() },
-    ]),
+    ...modelRows.slice(0, -1),
+    ...toModelMessages([{ ...pending, content: modelContent }]),
   ];
   const trace: ToolTraceItem[] = [];
   const startedAt = Date.now();

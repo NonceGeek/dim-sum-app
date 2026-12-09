@@ -76,3 +76,11 @@ test("context notes describe the entry and keyword for the model", () => {
   assert.equal(withContextNote("你好", null), "你好");
   assert.equal(withContextNote("你好", "[对话上下文]\nx"), "[对话上下文]\nx\n\n[用户消息]\n你好");
 });
+
+test("requestId is optional and must be a uuid (#561)", () => {
+  const requestId = "2f1c3d9a-1b2c-4d5e-8f90-123456789abc";
+  assert.equal(parseChatRequest({ id, message: text, requestId }, "web")?.requestId, requestId);
+  assert.equal(parseChatRequest({ id, message: text, requestId }, "search-app")?.requestId, requestId);
+  assert.equal(parseChatRequest({ id, message: text }, "web")?.requestId, undefined);
+  assert.equal(parseChatRequest({ id, message: text, requestId: "abc" }, "web"), null);
+});

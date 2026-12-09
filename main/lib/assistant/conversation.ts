@@ -69,18 +69,40 @@ export async function ensureConversation(
   firstText: string,
   origin: { client?: string; source?: string | null } = {},
 ) {
+  const owned = (conversation: { user_id: string; deleted_at: Date | null } | null) =>
+    conversation && conversation.user_id === userId && !conversation.deleted_at;
   const existing = await prisma.assistant_conversations.findUnique({ where: { id } });
-  if (existing) {
-    return existing.user_id === userId && !existing.deleted_at ? existing : null;
+  if (existing) return owned(existing) ? existing : null;
+  try {
+    return await prisma.assistant_conversations.create({
+      data: {
+        id,
+        user_id: userId,
+        title: firstText.trim().slice(0, TITLE_LENGTH) || null,
+        client: origin.client ?? "web",
+        source: origin.source ?? null,
+      },
+    });
+  } catch (error) {
+    // 同一新会话的两个请求同时到达：另一个已创建，按已有会话处理
+    if ((error as { code?: string })?.code !== "P2002") throw error;
+    const created = await prisma.assistant_conversations.findUnique({ where: { id } });
+    return owned(created) ? created : null;
   }
-  return prisma.assistant_conversations.create({
-    data: {
-      id,
-      user_id: userId,
-      title: firstText.trim().slice(0, TITLE_LENGTH) || null,
-      client: origin.client ?? "web",
-      source: origin.source ?? null,
-    },
+}
+
+function isAsked(row: Pick<StoredMessage, "role">) {
+  return row.role === "user" || row.role === "action";
+}
+
+/**
+ * 回答失败后重新提交会再写入一条相同的提问（计次，#561）。展示历史和交给模型时
+ * 只保留最后一条：紧接着出现相同提问的那条没有回答，略去。
+ */
+export function collapseRetries<T extends Pick<StoredMessage, "role" | "content">>(rows: T[]): T[] {
+  return rows.filter((row, index) => {
+    const next = rows[index + 1];
+    return !(next && isAsked(row) && next.role === row.role && next.content.trim() === row.content.trim());
   });
 }
 
@@ -99,7 +121,7 @@ export async function loadRecentMessages(conversationId: string, limit = HISTORY
  * 不再把摘要拼进回答文字：否则模型会模仿摘要格式直接写字，跳过工具调用（#613）。
  */
 export function toModelMessages(rows: StoredMessage[]): ModelMessage[] {
-  return rows.flatMap((row): ModelMessage[] => {
+  return collapseRetries(rows).flatMap((row): ModelMessage[] => {
     if (row.role === "assistant") {
       const text = stripBlockMarkers(row.content).trim();
       const blocks = storedBlocks(row);
@@ -148,7 +170,8 @@ export function groundingFromHistory(rows: StoredMessage[]): Grounding {
 }
 
 /** 历史消息转前端 UIMessage；组件重新查库填充，保证展示的是最新数据。 */
-export async function toUIMessages(rows: StoredMessage[]): Promise<AssistantUIMessage[]> {
+export async function toUIMessages(allRows: StoredMessage[]): Promise<AssistantUIMessage[]> {
+  const rows = collapseRetries(allRows);
   const declaredByRow = rows.map((row) => (row.role === "assistant" ? storedBlocks(row) : []));
   const hydratedByRow = await hydrateBlockGroups(declaredByRow);
   return rows.map((row, index): AssistantUIMessage => {

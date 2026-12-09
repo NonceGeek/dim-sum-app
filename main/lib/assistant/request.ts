@@ -23,7 +23,12 @@ export const assistantContextSchema = z.object({
 });
 export type AssistantContext = z.infer<typeof assistantContextSchema>;
 
-const webRequestSchema = z.object({ id: z.string().uuid(), message: messageSchema });
+const webRequestSchema = z.object({
+  id: z.string().uuid(),
+  message: messageSchema,
+  // 可选：同一 requestId 重复提交只受理一次、只计一次（#561）
+  requestId: z.string().uuid().optional(),
+});
 const miniprogramRequestSchema = webRequestSchema.extend({
   context: assistantContextSchema.optional(),
 });
@@ -31,6 +36,7 @@ const miniprogramRequestSchema = webRequestSchema.extend({
 export type ChatRequest = {
   id: string;
   message: z.infer<typeof messageSchema>;
+  requestId?: string;
   /** 只有小程序会带；Web 请求里的 context 字段被忽略，保持原行为。 */
   context?: AssistantContext;
 };
