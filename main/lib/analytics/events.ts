@@ -79,6 +79,36 @@ const audioV2Fields = z.object({
 const validAudioV2Target = (v:z.infer<typeof audioV2Fields>) =>
   v.target === "asset" ? v.sectionIndex === undefined && v.blockIndex === undefined && v.exampleIndex === undefined
   : v.sectionIndex !== undefined && v.blockIndex !== undefined && (v.target === "example" ? v.exampleIndex !== undefined : v.exampleIndex === undefined);
+/**
+ * 粤AI 对话页（#622）：操作发生在哪条会话、回答里的第几个组件。
+ * 字段名不用 blockIndex，避免与 v2 音频的词条内容 blockIndex 混淆。
+ */
+export const ASSISTANT_ANSWER_BLOCK_TYPES = [
+  "word_card",
+  "example_list",
+  "compare_table",
+  "quiz",
+  "corpus_results",
+  "suggestions",
+] as const;
+const answerBlockIndex = z.number().int().min(0).max(20);
+const assistantAnswer = {
+  conversationId: uuid,
+  answerBlockType: z.enum(ASSISTANT_ANSWER_BLOCK_TYPES),
+  answerBlockIndex,
+} as const;
+// 对话页的词条格没有义项 / 内容块，用 surface=assistant 单独校验，不放宽搜索与详情页的两种格式。
+const audioAssistantFields = z.object({
+  surface: z.literal("assistant"),
+  entryId: id,
+  audioId: z.string().trim().min(1).max(300).regex(/^\/[^?#\s]*$/),
+  playSessionId: uuid,
+  // word_card 为 expression，其余组件的词条为 example
+  target: z.enum(["expression", "example"]),
+  // 词条在该组件里的下标，word_card 为 0
+  position: z.number().int().min(0).max(100),
+  ...assistantAnswer,
+});
 const audioErrorFields = { loadAttemptId: uuid, errorType: z.enum(["timeout","network","resource_unavailable","unsupported","unknown"]) } as const;
 const feedbackType = z.enum(["content_error","audio_issue","suggestion","other"]);
 
@@ -155,8 +185,8 @@ export const CLIENT_EVENT_SCHEMAS = {
     landingVisitId: uuid.optional(),
     sourceChannel: z.string().trim().min(1).max(40).optional(),
   }), ["shareId", "landingVisitId", "sourceChannel"], ["landingVisitId", "sourceChannel"]),
-  audio_play: z.union([audioV2Fields.refine(validAudioV2Target), audioFields.refine(validAudioTarget)]),
-  audio_error: z.union([audioV2Fields.extend(audioErrorFields).refine(validAudioV2Target), audioFields.extend(audioErrorFields).refine(validAudioTarget)]),
+  audio_play: z.union([audioV2Fields.refine(validAudioV2Target), audioFields.refine(validAudioTarget), audioAssistantFields]),
+  audio_error: z.union([audioV2Fields.extend(audioErrorFields).refine(validAudioV2Target), audioFields.extend(audioErrorFields).refine(validAudioTarget), audioAssistantFields.extend(audioErrorFields)]),
   feedback_submit: z.discriminatedUnion("status", [
     z.object({requestId:uuid,type:feedbackType,status:z.literal("success"),feedbackId:uuid}),
     z.object({requestId:uuid,type:feedbackType,status:z.literal("error"),errorCode:z.enum(["INVALID_FEEDBACK","INVALID_JSON","BODY_TOO_LARGE","INVALID_TOKEN","ENTRY_UNAVAILABLE","REQUEST_CONFLICT","RATE_LIMITED","SERVICE_UNAVAILABLE","NETWORK_ERROR"])})
@@ -172,6 +202,44 @@ export const CLIENT_EVENT_SCHEMAS = {
     source: z.enum(ASSISTANT_SOURCES),
     entryId: id.optional(),
     query: query.optional(),
+  }),
+  // 粤AI 对话页交互（#622）。会话内容与组件曝光由服务端对话记录统计，这里只记用户操作。
+  // 点击追问建议或欢迎页示例问题；action=send 直接发出，action=fill 只填入输入框（#561）。
+  assistant_suggestion_click: z
+    .object({
+      conversationId: uuid,
+      origin: z.enum(["suggestions", "welcome"]),
+      action: z.enum(["send", "fill"]),
+      // 按钮文案（模型生成的追问或固定示例问题），不是用户输入
+      text: z.string().trim().min(1).max(100),
+      position: z.number().int().min(0).max(20),
+      // 欢迎页问题分组（如 expression / usage / scene / pronunciation），没有分组时不传
+      category: z.string().trim().min(1).max(30).optional(),
+      answerBlockType: z.literal("suggestions").optional(),
+      answerBlockIndex: answerBlockIndex.optional(),
+    })
+    .refine((v) =>
+      v.origin === "suggestions"
+        ? v.answerBlockType === "suggestions" && v.answerBlockIndex !== undefined
+        : v.answerBlockType === undefined && v.answerBlockIndex === undefined,
+    ),
+  // 点击回答里的词条进入详情页
+  assistant_card_click: z.object({
+    entryId: id,
+    position: z.number().int().min(0).max(100),
+    ...assistantAnswer,
+    answerBlockType: z.enum(["word_card", "example_list", "compare_table", "corpus_results"]),
+  }),
+  // 每次作答都报；fromHistory=true 表示从历史会话打开后重做，首次作答由分析侧按时间取最早一条
+  assistant_quiz_answer: z.object({
+    questionId: z.number().int().positive(),
+    optionIndex: z.number().int().min(0).max(10),
+    correct: z.boolean(),
+    questionIndex: z.number().int().min(0).max(20),
+    questionCount: z.number().int().min(1).max(20),
+    fromHistory: z.boolean(),
+    ...assistantAnswer,
+    answerBlockType: z.literal("quiz"),
   }),
   // Web: the miniprogram code image loaded (or failed and was hidden) (#591).
   mp_code_render: z.object({
