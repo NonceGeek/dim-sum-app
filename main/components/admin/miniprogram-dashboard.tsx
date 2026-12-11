@@ -116,6 +116,11 @@ export function MiniprogramDashboard({
                     `${metrics.audio_plays} / ${metrics.audio_errors}`,
                   ],
                   [
+                    "share-card",
+                    t("分享卡片打开（次 / 人）", "Share card opens (times / users)"),
+                    `${metrics.share_card_opens} / ${metrics.share_card_users}`,
+                  ],
+                  [
                     "share",
                     t("分享触发", "Share triggers"),
                     metrics.share_triggers,
