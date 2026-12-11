@@ -14,6 +14,8 @@ export function searchAnalyticsSql(start: Date, end: Date) {
  count(*) FILTER (WHERE event_name='audio_play')::int AS audio_plays,
  count(*) FILTER (WHERE event_name='audio_error')::int AS audio_errors,
  count(*) FILTER (WHERE event_name='mp_share')::int AS share_triggers,
+ count(*) FILTER (WHERE event_name='share_card_open' AND properties->>'surface'='miniprogram')::int AS share_card_opens,
+ count(DISTINCT anonymous_id) FILTER (WHERE event_name='share_card_open' AND properties->>'surface'='miniprogram')::int AS share_card_users,
  count(*) FILTER (WHERE event_name='feedback_submit' AND properties->>'status'='error')::int AS feedback_errors
  FROM analytics_events WHERE occurred_at>=${start} AND occurred_at<${end} AND properties->>'app'='search-app'
  `;
