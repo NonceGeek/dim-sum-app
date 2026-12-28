@@ -22,6 +22,8 @@ import {
   type IngestionType,
   isMediaPath,
   MEDIA_DIR,
+  modalitiesFromOverview,
+  modalitiesFromProfile,
   normalizeModalities,
   TASK_MODALITIES,
   type TaskModality,
@@ -65,11 +67,6 @@ const TEXT_ACCEPT = ".xls,.xlsx,.csv,.doc,.docx,.pdf,.txt,.json,.zip";
 /** 媒体也可以打包成 zip 上传，提示文案里不单独列出 */
 const MEDIA_ARCHIVE_ACCEPT = ".zip";
 
-/** 语料集公开资料用的模态词表与任务不同：image_video 对应视频与图片 */
-function profileToTask(values: string[]) {
-  return normalizeModalities(values.flatMap((v) => (v === "image_video" ? ["video", "image"] : [v])));
-}
-
 /**
  * 新建入库任务 / 编辑草稿：保存草稿，或保存后进入对话开始智能清洗。
  * 文件选中即上传；新建时第一次选文件会先自动保存草稿，任务工作区就是 Agent 读取的目录。
@@ -103,8 +100,12 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
   // 并发选文件时只建一个草稿
   const creating = useRef<Promise<string> | null>(null);
   const [saving, setSaving] = useState<"draft" | "start" | null>(null);
-  // 选中语料集后按它已有的媒体组成预填一次；从待办带入的语料集同样预填
-  const prefillFor = useRef<string | null>(task ? null : initialName || null);
+  // 仅在用户主动选择已有语料集后，等待该语料集的 overview 返回做一次预填；
+  // 从待办带入的任务直接沿用贡献申请里的 modalities，不用已有语料集覆盖
+  const prefillFor = useRef<string | null>(null);
+  const cancelPrefill = () => {
+    prefillFor.current = null;
+  };
 
   const datasetName = (type === "supplement_existing" ? existingName : newName).trim();
   const autoTitle = datasetName ? defaultTaskTitle(datasetName) : "";
@@ -133,10 +134,10 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
   });
 
   useEffect(() => {
-    if (!overview.data || prefillFor.current !== overview.data.name) return;
+    if (type !== "supplement_existing" || !overview.data || prefillFor.current !== overview.data.name) return;
     prefillFor.current = null;
-    setModalities((current) => normalizeModalities([...current, ...overview.data.mediaTypes]));
-  }, [overview.data]);
+    setModalities(modalitiesFromOverview(overview.data, selected?.profileModalities ?? []));
+  }, [type, overview.data, selected]);
 
   // 待办里的拟定名称不一定是已有语料集，对不上时让用户重新选择
   useEffect(() => {
@@ -144,11 +145,30 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
     if (!datasets.data.items.some((d) => d.name === existingName)) setExistingName("");
   }, [task, datasets.data, existingName]);
 
+  const baselineModalities = (mode: IngestionType) =>
+    normalizeModalities(task?.targetIngestionType === mode ? task.modalities : (lead?.modalities ?? []));
+
   const selectDataset = (name: string) => {
     setExistingName(name);
+    if (!name) {
+      cancelPrefill();
+      setModalities(baselineModalities("supplement_existing"));
+      return;
+    }
     const dataset = datasets.data?.items.find((d) => d.name === name);
-    setModalities(profileToTask(dataset?.profileModalities ?? []));
+    setModalities(modalitiesFromProfile(dataset?.profileModalities ?? []));
     prefillFor.current = name;
+  };
+
+  const switchType = (mode: IngestionType) => {
+    if (mode === type) return;
+    setType(mode);
+    cancelPrefill();
+    if (mode === "supplement_existing" && existingName) {
+      selectDataset(existingName);
+      return;
+    }
+    setModalities(baselineModalities(mode));
   };
 
   const mediaModalities = modalities.filter((m): m is Exclude<TaskModality, "text"> => m !== "text");
@@ -226,6 +246,7 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
 
   const addFiles = (kind: "text" | "media", items: Picked[]) => {
     if (!taskId && !datasetName) return toast.error(t("create.datasetFirst"));
+    cancelPrefill();
     void upload(items.map((i) => ({ file: i.file, path: kind === "media" ? `${MEDIA_DIR}/${i.path}` : i.path })));
   };
 
@@ -292,7 +313,7 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
                     size="sm"
                     variant={type === mode ? "secondary" : "ghost"}
                     className={cn(type === mode && "bg-background text-primary shadow-sm")}
-                    onClick={() => setType(mode)}
+                    onClick={() => switchType(mode)}
                   >
                     {t(`create.ingestionType.${mode}`)}
                   </Button>
@@ -392,11 +413,12 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
                       <Checkbox
                         checked={checked}
                         disabled={m === "text"}
-                        onCheckedChange={(value) =>
+                        onCheckedChange={(value) => {
+                          cancelPrefill();
                           setModalities((current) =>
                             normalizeModalities(value ? [...current, m] : current.filter((c) => c !== m)),
-                          )
-                        }
+                          );
+                        }}
                       />
                       {m === "text" ? t("create.textRequiredOption") : t(`modality.${m}`)}
                     </label>
@@ -454,6 +476,7 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
                   placeholder={autoTitle}
                   value={titleEdited ? title : autoTitle}
                   onChange={(e) => {
+                    cancelPrefill();
                     setTitleEdited(true);
                     setTitle(e.target.value);
                   }}
@@ -477,7 +500,10 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
                     maxLength={2000}
                     placeholder={t("create.sourcePlaceholder")}
                     value={source}
-                    onChange={(e) => setSource(e.target.value)}
+                    onChange={(e) => {
+                      cancelPrefill();
+                      setSource(e.target.value);
+                    }}
                   />
                 )}
               </Field>
@@ -489,7 +515,10 @@ export function TaskForm({ task, lead }: { task?: TaskDetail; lead?: LeadPrefill
                 maxLength={2000}
                 placeholder={t("create.notePlaceholder")}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  cancelPrefill();
+                  setNote(e.target.value);
+                }}
               />
             </Field>
           </Section>

@@ -12,6 +12,8 @@ import {
   isDraft,
   isMediaPath,
   MEDIA_DIR,
+  modalitiesFromOverview,
+  modalitiesFromProfile,
   normalizeModalities,
   shanghaiDayStart,
 } from "./task-options";
@@ -50,6 +52,31 @@ test("input paths stay inside input/", () => {
 test("task modalities keep a fixed order and always include text", () => {
   assert.deepEqual(normalizeModalities([]), ["text"]);
   assert.deepEqual(normalizeModalities(["image", "audio", "audio", "multimodal"]), ["text", "audio", "image"]);
+});
+
+test("existing-dataset prefill never expands image_video into video or image", () => {
+  assert.deepEqual(modalitiesFromProfile(["image_video"]), ["text"]);
+  assert.deepEqual(modalitiesFromProfile(["text", "audio", "image_video", "multimodal"]), ["text", "audio"]);
+  // Image-only dataset whose profile carries image_video must not gain video
+  assert.deepEqual(
+    modalitiesFromOverview({ count: 6, mediaTypes: ["text", "image"] }, ["image_video"]),
+    ["text", "image"],
+  );
+  // Video-only dataset whose profile carries image_video must not gain image
+  assert.deepEqual(
+    modalitiesFromOverview({ count: 5, mediaTypes: ["text", "video"] }, ["image_video"]),
+    ["text", "video"],
+  );
+  // Dataset with real text-only records overrides stale profile audio
+  assert.deepEqual(
+    modalitiesFromOverview({ count: 10, mediaTypes: ["text"] }, ["audio"]),
+    ["text"],
+  );
+  // Empty dataset falls back to unambiguous profile modalities only
+  assert.deepEqual(
+    modalitiesFromOverview({ count: 0, mediaTypes: [] }, ["audio", "image_video"]),
+    ["text", "audio"],
+  );
 });
 
 test("drafts are pending tasks without a session; media live under input/media/", () => {
